@@ -82,3 +82,26 @@ def test_paths_outside_the_allowed_roots_are_refused_without_opening_them(tmp_pa
     assert not input_dir_allowed(r"\\other-server\share", settings)
     assert not input_dir_allowed(tmp_path / "elsewhere", settings)
     assert opened == []
+
+
+
+def test_bit_depth_is_decided_per_batch(tmp_path):
+    from sscd_libs.data_processing import batch_bit_depth
+
+    # two 12-bit images from one camera, one dark (max 1000) and one bright (max 4000)
+    for name, top in (("dark", 1000), ("bright", 4000)):
+        Image.fromarray(np.array([[0, top]], dtype=np.uint16)).save(tmp_path / f"{name}.tif")
+    paths = sorted(str(p) for p in tmp_path.glob("*.tif"))
+    bits = batch_bit_depth(paths)
+    assert bits == 12
+    dark = np.asarray(to_8bit_rgb(Image.open(tmp_path / "dark.tif"), bits))[0, 1, 0]
+    assert dark == round(1000 * 255 / 4095)          # not stretched to its own maximum
+    assert batch_bit_depth([str(tmp_path / "x.jpg")]) is None
+
+
+def test_a_focus_box_too_thin_for_a_transect_is_skipped(tmp_path):
+    from sscd_libs.data_processing import get_transects
+
+    Image.new("RGB", (100, 100)).save(tmp_path / "s.jpg")
+    get_transects({"xmin": 50, "ymin": 40, "xmax": 51, "ymax": 60}, [0, 90], str(tmp_path / "s.jpg"), str(tmp_path))
+    assert not list(tmp_path.glob("s_*.jpg"))

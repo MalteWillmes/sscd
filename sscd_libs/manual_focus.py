@@ -29,6 +29,7 @@ from PIL import Image
 
 from sscd_libs.data_processing import list_input_images, tiff_to_jpg
 from sscd_libs.helpers import write_text_atomic
+from sscd_libs.runcontrol import read_json
 
 COLUMNS = ["scale_id", "decision", "x_px", "y_px", "note", "decided", "applied"]
 DECISIONS = ("focus", "no_focus")
@@ -173,7 +174,8 @@ def scale_jpg(paths, input_dir, scale_id):
         if scale_id not in originals:
             raise FileNotFoundError(f"Scale image '{scale_id}' not found in {jpg.parent} or {input_dir}")
         jpg.parent.mkdir(parents=True, exist_ok=True)
-        tiff_to_jpg(originals[scale_id], str(jpg))
+        bits = (read_json(paths.info) or {}).get("input_bit_depth")   # as the run scaled 16-bit images
+        tiff_to_jpg(originals[scale_id], str(jpg), bits)
     return jpg
 
 
@@ -239,7 +241,17 @@ def export_annotations(paths, input_dir, include_detected=False):
                          "xmin": int(box[0]), "ymin": int(box[1]), "xmax": int(box[2]), "ymax": int(box[3])})
     pd.DataFrame(manifest, columns=["scale_id", "source", "focus_method", "xmin", "ymin", "xmax", "ymax"]
                  ).to_csv(out / "manifest.csv", index=False)
-    if final.exists():
-        shutil.rmtree(final)
-    out.rename(final)
+    # swap in the new export: the old one is first renamed (fails as a whole if one of its
+    # files is open), so a failure never leaves it half deleted
+    old = final.with_name(f".focus-old-{out.name}")
+    try:
+        if final.exists():
+            final.rename(old)
+        out.rename(final)
+    except OSError:
+        if old.exists() and not final.exists():
+            old.rename(final)
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
     return final, len(manifest)

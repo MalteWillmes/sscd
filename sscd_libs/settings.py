@@ -41,8 +41,10 @@ def load_settings():
             raise ValueError(f"Unknown setting(s) in {path}: {', '.join(sorted(unknown))}")
         settings.update(user)
         _check_types(settings, path)
-    settings["allowed_input_roots"] = [str(Path(p).expanduser().resolve())
-                                       for p in settings["allowed_input_roots"]]
+    # as written (absolute) - not resolved: a mapped drive or DFS root (P:\, \\domain\share)
+    # resolves to one particular server, which the paths users type don't match
+    roots = [os.path.abspath(os.path.expanduser(p)) for p in settings["allowed_input_roots"]]
+    settings["allowed_input_roots"] = list(dict.fromkeys(roots))   # each once
     return settings
 
 
@@ -78,4 +80,5 @@ def input_dir_allowed(path, settings):
     written = Path(os.path.normcase(os.path.abspath(os.path.expanduser(path))))
     if not _inside(written, [os.path.normcase(r) for r in roots]):
         return False
-    return _inside(Path(path).expanduser().resolve(), roots)
+    resolved = Path(os.path.normcase(Path(path).expanduser().resolve()))
+    return _inside(resolved, [os.path.normcase(Path(r).resolve()) for r in roots])

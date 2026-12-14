@@ -23,6 +23,7 @@ from sscd_libs.runcontrol import (
     OPTIONAL_STAGES,
     PROGRESS_FILE,
     STAGES,
+    STOP_FILE,
     RunLock,
     read_json,
     request_stop,
@@ -68,7 +69,8 @@ def check_input_dir(path, settings):
         duplicates = [[Path(f).name for f in group] for group in find_duplicate_images(images)]
     except OSError:
         duplicates = []
-    return {"ok": True, "path": str(p.resolve()), "n_images": len(images), "by_ext": dict(by_ext),
+    # absolute, not resolved: a mapped drive or DFS path stays as the user knows it
+    return {"ok": True, "path": os.path.abspath(p), "n_images": len(images), "by_ext": dict(by_ext),
             "duplicates": duplicates,
             "message": f"{len(images)} images (" + ", ".join(f"{n} {e}" for e, n in sorted(by_ext.items())) + ")"}
 
@@ -90,11 +92,10 @@ def parse_angles(text):
 
 
 # ------------------------------------------------------------------------------
-def start_run(input_dir, run_name, angles, settings, overlays=True, plot_dets=True,
+def start_run(input_dir, run_name, angles, overlays=True, plot_dets=True,
               per_image_files=False, max_circuli=500, focus_retry=True, focus_low_threshold=0.1):
     """Start sscd.py in a new run folder as an independent process. Returns the run folder.
-    `settings` is accepted for the caller's convenience; the output root comes from
-    output_root() (which reads the settings file)."""
+    (The output root comes from output_root(), which reads the settings file too.)"""
     root = output_root()
     run_dir = reserve_run_dir(root, run_name or None)
     cmd = [
@@ -143,10 +144,10 @@ def manual_focus_state(run_dir):
     job = info.get("manual_focus_job")
     if not job:
         return {"state": None, "error": None}
+    if RunLock(run_dir, MANUAL_FOCUS_LOCK).held_elsewhere():   # first: a late start is running after all
+        return {"state": "running", "error": None}
     if job.get("status") == "failed":
         return {"state": "failed", "error": job.get("error")}
-    if RunLock(run_dir, MANUAL_FOCUS_LOCK).held_elsewhere():
-        return {"state": "running", "error": None}
     requested = job.get("requested") or job.get("started")
     age = (datetime.now() - datetime.fromisoformat(requested)).total_seconds() if requested else None
     if job.get("status") == "starting" and age is not None and age < STARTING_TIMEOUT_S:
@@ -225,7 +226,13 @@ def _warnings(raw):
 
 
 def _mark_ended(run_dir, info, progress, status, error):
-    """Record a run whose process ended without recording it itself (crash, kill)."""
+    """Record a run whose process ended without recording it itself (crash, kill) -
+    unless it recorded its end in the meantime (re-read, so a final record is never
+    overwritten by the copy read before the process ended)."""
+    current = read_json(Path(run_dir) / "run_info.json")
+    if current is not None and current.get("status") in FINISHED:
+        return
+    info = current if current is not None else info
     now = datetime.now().isoformat(timespec="seconds")
     if info is not None:
         info.update(status=status, finished=now, error=error)
@@ -255,7 +262,7 @@ def run_status(run_dir, root):
     if status in FINISHED:
         return status
     status = (progress or {}).get("status") or status or "starting"
-    stop_requested = (run_dir / "STOP").exists()
+    stop_requested = (run_dir / STOP_FILE).exists()
 
     if status == "running" and not run_is_alive(root, run_dir):
         status = "stopped" if stop_requested else "failed"
@@ -287,15 +294,19 @@ def run_state(run_dir, root):
     """
     run_dir = Path(run_dir)
     status = run_status(run_dir, root)
-    stop_file = run_dir / "STOP"
+    stop_file = run_dir / STOP_FILE
     stop_requested = stop_file.exists()
 
-    # stop fallback: still running long after the stop request -> terminate the process
+    # stop fallback: still running long after the stop request (or after it started, for
+    # a stop requested while it was starting) -> terminate the process
     if stop_requested and status == "running":
+        started = (read_json(run_dir / "run_info.json") or {}).get("started")
         try:
             asked_s = datetime.now().timestamp() - stop_file.stat().st_mtime
         except OSError:
             asked_s = 0
+        if started:
+            asked_s = min(asked_s, _age_s(started))
         pid = slot_owner_pid(root, run_dir)
         if asked_s > STOP_GRACE_S and pid:
             try:

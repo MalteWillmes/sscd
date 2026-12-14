@@ -6,6 +6,7 @@ Usage:
 """
 
 import argparse
+import shutil
 import sys
 import time
 import zipfile
@@ -45,24 +46,25 @@ def fetch_weights():
         return
 
     print("Downloading trained YOLO checkpoints (~790 MB)...")
-    WEIGHTS_ZIP.parent.mkdir(parents=True, exist_ok=True)
-    download_url(WEIGHTS_URL, str(WEIGHTS_ZIP))
-
-    print("Extracting...")
-    WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(WEIGHTS_ZIP, "r") as zf:
-        zf.extractall(WEIGHTS_DIR)
-    WEIGHTS_ZIP.unlink()
-
-    missing = [str(s) for s in WEIGHTS_SENTINELS if not s.exists()]
-    if missing:
-        print(
-            "WARNING: extraction completed but the following expected files are "
-            "missing:\n  " + "\n  ".join(missing),
-            file=sys.stderr,
-        )
-    else:
-        print("Trained YOLO weights ready.")
+    partial = WEIGHTS_DIR.with_name(WEIGHTS_DIR.name + ".partial")
+    try:
+        download_url(WEIGHTS_URL, str(WEIGHTS_ZIP))
+        print("Extracting...")
+        # into a separate folder first, moved into place only when complete: an interrupted
+        # extraction must not leave files that look like a complete download
+        shutil.rmtree(partial, ignore_errors=True)
+        with zipfile.ZipFile(WEIGHTS_ZIP, "r") as zf:
+            zf.extractall(partial)
+        missing = [str(s.relative_to(WEIGHTS_DIR)) for s in WEIGHTS_SENTINELS
+                   if not (partial / s.relative_to(WEIGHTS_DIR)).exists()]
+        if missing:
+            raise RuntimeError("The downloaded weights are incomplete - missing: " + ", ".join(missing))
+        shutil.rmtree(WEIGHTS_DIR, ignore_errors=True)
+        partial.rename(WEIGHTS_DIR)
+    finally:
+        WEIGHTS_ZIP.unlink(missing_ok=True)
+        shutil.rmtree(partial, ignore_errors=True)
+    print("Trained YOLO weights ready.")
 
 
 def main():
@@ -73,7 +75,11 @@ def main():
     parser.add_argument("asset", choices=["weights"],
                         help="'weights': the trained YOLO checkpoints of both detectors (~790 MB)")
     parser.parse_args()
-    fetch_weights()
+    try:
+        fetch_weights()
+    except Exception as err:  # a clear message and a non-zero exit (e.g. for CI)
+        print(f"ERROR: {err}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

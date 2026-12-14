@@ -25,6 +25,9 @@ from sscd_libs.fetch import WEIGHTS_SENTINELS  # after REPO_DIR is on sys.path
 
 WEIGHTS_PRESENT = all(p.exists() for p in WEIGHTS_SENTINELS)
 needs_weights = pytest.mark.skipif(not WEIGHTS_PRESENT, reason="trained weights not downloaded")
+# CI sets SSCD_REQUIRE_WEIGHTS=1: there, missing weights are an error, not a reason to skip
+if os.environ.get("SSCD_REQUIRE_WEIGHTS") == "1" and not WEIGHTS_PRESENT:
+    raise RuntimeError("SSCD_REQUIRE_WEIGHTS=1 but the trained weights are missing")
 
 
 @pytest.fixture

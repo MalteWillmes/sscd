@@ -86,3 +86,7 @@ def test_full_run_of_the_example_scales(tmp_path):
     for name, columns in (("circuli.csv", sscd.CIRCULI_COLUMNS), ("focus.csv", sscd.FOCUS_COLUMNS),
                           ("outlines.csv", sscd.OUTLINE_COLUMNS)):
         assert list(pd.read_csv(run_dir / "results" / name, nrows=0).columns) == columns
+    # circuli beyond the scale outline: none on the example scales (their outermost circuli
+    # lie within the 5% tolerance of the outline)
+    assert summary["n_circuli_beyond_outline"].sum() == 0
+    assert set(pd.read_csv(run_dir / "results" / "circuli.csv")["beyond_outline"].dropna()) == {False}

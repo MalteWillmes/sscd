@@ -12,6 +12,7 @@ Live control of an sscd.py run, shared by the pipeline and the GUI:
 import json
 import logging
 import os
+import socket
 import sys
 import time
 from datetime import datetime
@@ -116,9 +117,10 @@ class RunControl:
         a step that adds to a finished run."""
         control = cls(run_dir)
         previous = read_json(control.run_dir / PROGRESS_FILE) or {}
+        info = read_json(control.run_dir / "run_info.json") or {}   # if progress.json is missing
         control.stages = previous.get("stages") or {}
-        control.counts = previous.get("counts") or {}
-        control.warnings = previous.get("warnings") or []
+        control.counts = previous.get("counts") or info.get("counts") or {}
+        control.warnings = previous.get("warnings") or info.get("warnings") or []
         return control
 
     # --- reporting ------------------------------------------------------------
@@ -194,6 +196,21 @@ class RunControl:
 
 
 # ------------------------------------------------------------------------------
+def _unlock(fh):
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
 def _try_lock(fh):
     """Non-blocking exclusive lock on an open file; True if acquired."""
     try:
@@ -231,7 +248,7 @@ class RunSlot:
             if _try_lock(fh):
                 # record who holds it (informative only; the lock itself is the truth)
                 with open(self.dir / f"slot-{i}.owner", "w", encoding="utf-8") as owner:
-                    owner.write(f"{os.getpid()}\n{run_dir}\n")
+                    owner.write(f"{os.getpid()}\n{run_dir}\n{socket.gethostname()}\n")
                 self.fh, self.index = fh, i
                 return True
             fh.close()
@@ -262,26 +279,39 @@ def _lock_held(lock_path):
     if not Path(lock_path).exists():
         return False
     with open(lock_path, "a+", encoding="utf-8") as fh:
-        return not _try_lock(fh)   # acquiring it means nobody held it (closing releases it)
+        if _try_lock(fh):   # acquiring it means nobody held it: release it straight away
+            _unlock(fh)
+            return False
+        return True
 
 
-def slot_owner_pid(output_root, run_dir):
-    """PID of the process currently holding a run slot for `run_dir`, else None. Owner
-    files of ended processes are ignored: only a slot whose lock is held counts."""
+def _slot_owner(output_root, run_dir):
+    """(pid, host) of the process currently holding a run slot for `run_dir`, else None.
+    Owner files of ended processes are ignored: only a slot whose lock is held counts."""
     for owner in sorted((Path(output_root) / SLOTS_DIR).glob("slot-*.owner")):
         info = read_text_lines(owner)
         if (len(info) >= 2 and _same_dir(info[1], run_dir)
                 and _lock_held(owner.with_suffix(".lock"))):
             try:
-                return int(info[0])
+                return int(info[0]), (info[2] if len(info) > 2 else None)
             except ValueError:
-                return None
+                return None, None
+    return None
+
+
+def slot_owner_pid(output_root, run_dir):
+    """PID of the process holding a run slot for `run_dir` - only if it runs on this
+    computer (an output root on a network share can be used from several computers,
+    whose process numbers mean nothing here) - else None."""
+    owner = _slot_owner(output_root, run_dir)
+    if owner and owner[1] in (None, socket.gethostname()):
+        return owner[0]
     return None
 
 
 def run_is_alive(output_root, run_dir):
-    """True if some process currently holds a run slot for `run_dir`."""
-    return slot_owner_pid(output_root, run_dir) is not None
+    """True if some process (on any computer) currently holds a run slot for `run_dir`."""
+    return _slot_owner(output_root, run_dir) is not None
 
 
 class RunLock:

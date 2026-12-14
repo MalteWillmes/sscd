@@ -70,7 +70,8 @@ def output_root(override=None):
 
     root = (override or os.environ.get("SSCD_OUTPUT_ROOT") or load_settings()["output_root"]
             or default_output_root())
-    return Path(root).expanduser().resolve()
+    # absolute, not resolved: a mapped drive or DFS path stays as written
+    return Path(os.path.abspath(Path(root).expanduser()))
 
 
 def _check_outside_repo(path):

@@ -69,8 +69,9 @@ def getBoundingBoxes(directory,
     # x2, y2 represents the most bottom-right coordinates of the bounding box
     for f in files:
         nameOfImage = Path(f).stem
-        fh1 = open(f, "r", encoding="utf-8")
-        for line in fh1:
+        with open(f, "r", encoding="utf-8") as fh1:
+            lines = fh1.readlines()
+        for line in lines:
             line = line.replace("\n", "")
             if line.replace(' ', '') == '':
                 continue
@@ -116,7 +117,6 @@ def getBoundingBoxes(directory,
             allBoundingBoxes.addBoundingBox(bb)
             if idClass not in allClasses:
                 allClasses.append(idClass)
-        fh1.close()
     return allBoundingBoxes, allClasses
 
 

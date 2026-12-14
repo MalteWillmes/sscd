@@ -37,23 +37,50 @@ logger = logging.getLogger(__name__)
 IMAGE_EXTENSIONS = (".tif", ".tiff", ".jpg", ".jpeg")
 
 
-def to_8bit_rgb(im):
+HIGH_BIT_MODES = ("I;16", "I;16B", "I;16L", "I;16N", "I", "F")
+
+
+def _bits_for(maximum):
+    """The bit depth (8, 10, 12, 14 or 16) of data whose largest value is `maximum`."""
+    return next(b for b in (8, 10, 12, 14, 16) if maximum < 2 ** b)
+
+
+def batch_bit_depth(img_filepaths):
+    """
+    The bit depth of the high-bit-depth (e.g. 16-bit) images among `img_filepaths`,
+    decided once for the whole batch from the largest pixel value of all of them -
+    so all images from one camera are scaled alike, whatever their content. Many
+    cameras store 10-14-bit data in 16-bit files. None if there are no such images.
+    Unreadable images are ignored (they are reported when converted).
+    """
+    maximum = None
+    for path in img_filepaths:
+        try:
+            with Image.open(path) as im:
+                if im.mode not in HIGH_BIT_MODES:
+                    continue
+                pixels = np.nan_to_num(np.asarray(im, dtype=np.float64))
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            continue
+        if pixels.min() < 0 or pixels.max() > 65535:
+            continue   # not integer camera data: stretched per image instead
+        maximum = max(maximum or 0, pixels.max())
+    return None if maximum is None else _bits_for(maximum)
+
+
+def to_8bit_rgb(im, bits=None):
     """
     Convert a PIL image of any common mode to 8-bit RGB, the input the detectors
     were trained on. 16-bit (and other high bit-depth) greyscale is scaled down
-    to 8 bits rather than clipped - by the bit depth the data use (10, 12, 14 or
-    16 bit), as cameras often store 12-bit data in 16-bit files; alpha channels
-    are dropped.
+    to 8 bits rather than clipped, by `bits` - the bit depth of the batch (see
+    batch_bit_depth); without it, by the bit depth this image's values need.
+    Alpha channels are dropped.
     """
-    if im.mode in ("I;16", "I;16B", "I;16L", "I;16N", "I", "F"):
+    if im.mode in HIGH_BIT_MODES:
         pixels = np.nan_to_num(np.asarray(im, dtype=np.float64))
         hi = pixels.max()
-        if hi <= 255 and pixels.min() >= 0:
-            scaled = pixels
-        elif hi <= 65535 and pixels.min() >= 0:
-            # scale by the bit depth the data use: many cameras store 10-14-bit data
-            # in 16-bit files, which divided by 257 would come out nearly black
-            bits = next(b for b in (10, 12, 14, 16) if hi < 2 ** b)
+        if pixels.min() >= 0 and hi <= 65535:
+            bits = max(bits or 8, _bits_for(hi))   # never clip
             scaled = pixels * (255 / (2 ** bits - 1))
         else:
             lo = pixels.min()
@@ -62,24 +89,17 @@ def to_8bit_rgb(im):
     return im if im.mode == "RGB" else im.convert("RGB")
 
 
-def tiff_to_jpg(tiff_input_filepath, jpg_output_filepath):
+def tiff_to_jpg(tiff_input_filepath, jpg_output_filepath, bits=None):
     """
-    Converts a tiff (or jpeg) image to an 8-bit RGB jpeg.
+    Converts a tiff (or jpeg) image to an 8-bit RGB jpeg (high bit depths scaled by
+    `bits`, see to_8bit_rgb).
+    """
 
-    Args
-    ----------
-    tiff_input_filepath : str
-        filepath to tiff image file to be converted.
-    jpg_output_filepath : str
-        filepath to write the jpeg image.
-    
-    """
-    
     with Image.open(tiff_input_filepath) as im:
         if getattr(im, "n_frames", 1) > 1:
             logger.warning("%s has %d pages/frames - only the first is used",
                            Path(tiff_input_filepath).name, im.n_frames)
-        to_8bit_rgb(im).save(jpg_output_filepath, 'JPEG', quality=95)
+        to_8bit_rgb(im, bits).save(jpg_output_filepath, 'JPEG', quality=95)
     
     
     
@@ -154,17 +174,22 @@ def images_tiff_to_jpeg(input_imgs_dir, output_imgs_dir, progress=None):
 
     progress : optional callable(done, total), called after each image
 
-    Returns the input paths of the images that could not be converted.
+    Returns (the input paths of the images that could not be converted, the bit
+    depth high-bit-depth images were scaled by - None if there were none).
     """
     img_input_fpaths = list_input_images(input_imgs_dir)
     img_output_fpaths = [os.path.join(output_imgs_dir, Path(name).stem + '.jpg')
                          for name in img_input_fpaths]
+    bits = batch_bit_depth(img_input_fpaths)
+    if bits:
+        logger.info("High-bit-depth images are scaled to 8 bits as %d-bit data (from the largest "
+                    "value in the batch)", bits)
 
     def convert(src, dst):
         try:
-            tiff_to_jpg(src, dst)
+            tiff_to_jpg(src, dst, bits)
             return None
-        except (OSError, ValueError, SyntaxError) as err:  # what Pillow raises for unreadable images
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as err:  # unreadable/too large
             logger.debug("Cannot read %s: %s", src, err)
             Path(dst).unlink(missing_ok=True)
             return src
@@ -182,7 +207,7 @@ def images_tiff_to_jpeg(input_imgs_dir, output_imgs_dir, progress=None):
                 failed.append(bad)
             if progress:
                 progress(i, len(img_input_fpaths))
-    return failed
+    return failed, bits
 
 
 # ------------------------------------------------------------------------------
@@ -382,6 +407,10 @@ def get_transects(focus_bbox, transect_degrees, img_filepath, output_dir):
             # focus sits on the image border in this direction: nothing to crop
             logger.warning("Skipping transect %s_%s: focus lies on the image border", img_id, angle_deg)
             continue
+        if geom.width < 1:
+            # a focus box less than 2 pixels wide or high: no transect width
+            logger.warning("Skipping transect %s_%s: the focus box is too small", img_id, angle_deg)
+            continue
         cropped_im = crop(im, geom.base, geom.angle_rad, geom.width, geom.length)
         transect_outfile = os.path.join(output_dir, img_id + f'_{angle_deg}.jpg')
         cropped_im.save(transect_outfile, 'JPEG')
@@ -408,7 +437,10 @@ def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
     
     for obj in tree.iter("object"):
         
-        label = obj.find("name").text
+        label = (obj.find("name").text or "").strip()
+        if not label or any(c.isspace() for c in label):
+            raise ValueError(f"{ann_filepath}: label {label!r} - labels must be single words matching "
+                             "the detector's class names (e.g. circulus, focus)")
         bndbox = obj.find("bndbox")
         bbox_min_x = int(float(bndbox.find("xmin").text))
         bbox_min_y = int(float(bndbox.find("ymin").text))

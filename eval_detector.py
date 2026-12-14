@@ -118,6 +118,7 @@ def main():
     )
     args_parser.add_argument(
         "--missing_anns",
+        type=str,
         choices=["stop", "empty"],
         default="stop",
         help="images without an annotation file: 'stop' (default) or 'empty' - evaluate them as "
@@ -127,7 +128,7 @@ def main():
         "--output_root",
         type=str,
         default=None,
-        help="root folder for all SSCD outputs (default: $SSCD_OUTPUT_ROOT, else C:\\sscd_outputs on Windows, ~/sscd_outputs elsewhere)"
+        help="root folder for all SSCD outputs (default: $SSCD_OUTPUT_ROOT, else the settings file's output_root, else C:\\sscd_outputs on Windows, ~/sscd_outputs elsewhere)"
     )
     args_parser.add_argument(
         "--eval_name",
@@ -167,6 +168,8 @@ def main():
 
         
     args = vars(args_parser.parse_args())
+    if not 0 < args["iou_threshold"] <= 1:
+        args_parser.error("--iou_threshold must be more than 0 and at most 1")
 
     # --- Start runtime timer
     run_start = time()
@@ -273,8 +276,9 @@ def main():
             processed_ids = set(pd.read_csv(run_dir / "results" / "scales_summary.csv",
                                             dtype={"scale_id": str})["scale_id"])
         else:
-            logger.warning("Run folder of %s not found: images without detections in it are "
-                           "assumed to have none", args["dets_csv"])
+            logger.warning("%s not found next to %s (not in a run folder, or work/ was deleted): every "
+                           "image in --img_dir without a detection in it is counted as having none",
+                           "work/transects" if is_circuli else "results/scales_summary.csv", args["dets_csv"])
             processed_ids = set(img_ids)
 
     det_ids = dets.img_id.unique().tolist()

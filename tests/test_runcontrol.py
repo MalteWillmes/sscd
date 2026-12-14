@@ -142,3 +142,14 @@ def test_run_lock_is_exclusive(tmp_path):
     assert first.acquire()
     assert not RunLock(tmp_path, "manual_focus").acquire()
     assert RunLock(tmp_path, "manual_focus").held_elsewhere()
+
+
+
+def test_processes_of_other_computers_are_never_killed(tmp_path):
+    slot = RunSlot(tmp_path, 1)
+    assert slot.try_acquire(tmp_path / "run-x")
+    owner = tmp_path / ".run_slots" / "slot-0.owner"
+    pid = owner.read_text().splitlines()[0]
+    owner.write_text(f"{pid}\n{tmp_path / 'run-x'}\nanother-computer\n")   # shared output root
+    assert run_is_alive(tmp_path, tmp_path / "run-x")
+    assert slot_owner_pid(tmp_path, tmp_path / "run-x") is None

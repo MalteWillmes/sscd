@@ -20,6 +20,7 @@ the corrections file.
 import argparse
 import logging
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -68,12 +69,18 @@ def apply_corrections(paths, info, control):
     args = {**info["parameters"], "img_dir": info["input_dir"]}
     decisions = mf.pending(paths)
     focus_old = read_results_csv(paths.focus_csv)
-    # only scales without a focus can be corrected: never change existing results
-    already = decisions["scale_id"].isin(set(focus_old.dropna(subset=["xmin"])["scale_id"]))
+    # only scales without a focus from the detector can be corrected: never change existing
+    # results. A manual focus of a pending decision is left over from an apply that was
+    # interrupted: its rows are replaced.
+    has_focus = focus_old.dropna(subset=["xmin"])
+    detected = set(has_focus.loc[has_focus.get("focus_method") != mf.MANUAL, "scale_id"])
+    already = decisions["scale_id"].isin(detected)
     if already.any():
         logger.warning("Skipping corrections for scales that already have a focus: %s",
                        ", ".join(decisions.loc[already, "scale_id"]))
         decisions = decisions[~already]
+    redo = set(decisions["scale_id"])
+    focus_old = focus_old[~focus_old["scale_id"].isin(redo)]
     to_focus = decisions[decisions["decision"] == "focus"]
     excluded = decisions[decisions["decision"] == "no_focus"]
 
@@ -97,6 +104,7 @@ def apply_corrections(paths, info, control):
             shutil.rmtree(staging)
         transect_ids, circuli, _ = sscd.transects_and_circuli(
             args, paths, control, new_focus, staging, stages=("manual_transects", "manual_circuli"))
+        circuli = sscd.mark_beyond_outline(circuli, morph)
         paths.transects.mkdir(parents=True, exist_ok=True)
         for f in staging.glob("*.jpg"):
             f.replace(paths.transects / f.name)
@@ -113,16 +121,18 @@ def apply_corrections(paths, info, control):
     #     tables are prepared first, then replaced together (each atomically), so a failure
     #     before this point leaves the results unchanged.
     tables = {}
-    if len(new_focus):
+    if len(new_focus) or redo:
         tables[paths.focus_csv] = pd.concat([focus_old, new_focus], ignore_index=True).reindex(
             columns=sscd.FOCUS_COLUMNS).astype({"n_focus_boxes": "Int64"})
     if new_outlines and paths.outlines_csv.exists():
         old = read_results_csv(paths.outlines_csv)
-        old = old[~old["scale_id"].isin(new_focus["scale_id"])]
+        old = old[~old["scale_id"].isin(redo)]
         tables[paths.outlines_csv] = pd.concat([old, *new_outlines], ignore_index=True).reindex(
             columns=sscd.OUTLINE_COLUMNS)
-    if len(circuli):
-        tables[paths.circuli_csv] = pd.concat([read_results_csv(paths.circuli_csv), circuli],
+    circuli_old = read_results_csv(paths.circuli_csv)
+    circuli_old = circuli_old[~circuli_old["scale_id"].isin(redo)]
+    if len(circuli) or len(circuli_old) < len(read_results_csv(paths.circuli_csv)):
+        tables[paths.circuli_csv] = pd.concat([circuli_old, circuli],
                                               ignore_index=True).reindex(columns=sscd.CIRCULI_COLUMNS)
 
     summary = read_results_csv(paths.summary_csv)
@@ -143,10 +153,23 @@ def apply_corrections(paths, info, control):
     tables[paths.summary_csv] = summary
 
     control.end_stages()
+    # every file must be replaceable (not open in e.g. Excel) before any is changed
+    for path in [*tables, paths.focus_corrections]:
+        try:
+            with open(path, "a", encoding="utf-8"):
+                pass
+        except PermissionError:
+            raise PermissionError(f"{path} is open in another program - close it and apply again") from None
     for path, table in tables.items():
         write_text_atomic(path, table.to_csv(index=False))
     mf.mark_applied(paths, decisions)
-    control.counts["focus_found"] = control.counts.get("focus_found", 0) + len(new_focus)
+    # the run's counts, from the tables as they are now
+    def total(column):   # (columns missing in runs made by older versions)
+        return int(pd.to_numeric(summary.get(column), errors="coerce").fillna(0).sum()) if column in summary else None
+
+    counts = {"focus_found": int(summary["focus_found"].astype(bool).sum()),
+              "transects": total("n_transects"), "circuli": total("total_n_circuli")}
+    control.counts.update({k: v for k, v in counts.items() if v is not None})
     if len(new_focus):
         logger.warning("Focus set by hand for %d scale(s) (focus_method = manual):\n\n\t%s\n",
                        len(new_focus), unpack_for_string(new_focus["scale_id"]))
@@ -187,7 +210,8 @@ def apply(run_dir):
     if info.get("status") != "completed":
         raise RuntimeError(f"The run is {info.get('status')}; corrections can only be applied to a completed run.")
     lock = RunLock(paths.root, MANUAL_FOCUS_LOCK)
-    if not lock.acquire():
+    # (retried briefly: the GUI checks the lock now and then by taking it for a moment)
+    if not any(lock.acquire() or time.sleep(0.5) for _ in range(10)):
         print("Focus corrections are already being applied to this run.")
         return
     if not len(mf.pending(paths)):
@@ -208,8 +232,9 @@ def apply(run_dir):
     try:
         job("queued", started=datetime.now().isoformat(timespec="seconds"))
         control.set_status("queued")
-        RunSlot(_output_root_of(paths), load_settings()["max_concurrent_runs"]).wait(
-            paths.root, control, on_wait=lambda: logger.info("Waiting for a free run slot..."))
+        slot = RunSlot(_output_root_of(paths), load_settings()["max_concurrent_runs"])
+        # (`slot` must stay referenced: the slot is held while its file stays open)
+        slot.wait(paths.root, control, on_wait=lambda: logger.info("Waiting for a free run slot..."))
         info = job("running", started=datetime.now().isoformat(timespec="seconds"))
         control.set_status("running")
         record = apply_corrections(paths, info, control)

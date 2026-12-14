@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 
+from sscd_libs.runcontrol import read_json
 from sscd_libs.data_processing import list_input_images, to_8bit_rgb, transect_geometry, transect_to_image
 
 logger = logging.getLogger(__name__)
@@ -166,9 +167,10 @@ def scale_image(run, input_dir, scale_id):
             f"Scale image '{scale_id}' not found: neither {work_copy} nor an original in the run's "
             f"input folder {input_dir}."
         )
+    bits = (read_json(run.info) or {}).get("input_bit_depth")   # as the run scaled 16-bit images
     with Image.open(original) as im:
         im.load()  # read the pixels before the file is closed
-        return to_8bit_rgb(im)
+        return to_8bit_rgb(im, bits)
 
 
 def draw_run_overlays(run, angles, input_dir, label_every=0, progress=None, scale_ids=None):

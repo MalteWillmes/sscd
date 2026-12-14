@@ -4,15 +4,10 @@ Created on Wed Feb  3 23:07:34 2021
 
 @author: Bruno Caneco
 
-Code stolen from package in https://github.com/jobevers/diagonal-crop. Package was
-converted into a single module to simplify integration with sscd's code structure
-
-
-TODO
-
+Code from the package https://github.com/jobevers/diagonal-crop (public domain:
+the Unlicense), converted into a single module to simplify integration with SSCD's
+code structure.
 """
-
-from __future__ import division
 
 import collections
 import math

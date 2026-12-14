@@ -10,7 +10,15 @@ from conftest import REPO_DIR
 from sscd_libs import outputs
 
 
-def test_run_folders_are_new_dated_and_named(output_root):
+def test_run_folders_are_new_dated_and_named(output_root, monkeypatch):
+    from datetime import datetime
+
+    class FixedClock(datetime):   # both folders in the same minute, whenever the test runs
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, 10, 0, 30)
+
+    monkeypatch.setattr(outputs, "datetime", FixedClock)
     a = outputs.new_run(name="N Esk/2018").root
     b = outputs.new_run(name="N Esk/2018").root
     assert a.parent == output_root / "runs"

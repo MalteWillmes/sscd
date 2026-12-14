@@ -43,7 +43,7 @@ def main():
     parser.add_argument(
         "--output_root",
         default=None,
-        help="root folder for SSCD outputs (default: $SSCD_OUTPUT_ROOT, else C:\\sscd_outputs on Windows, ~/sscd_outputs elsewhere)",
+        help="root folder for SSCD outputs (default: $SSCD_OUTPUT_ROOT, else the settings file's output_root, else C:\\sscd_outputs on Windows, ~/sscd_outputs elsewhere)",
     )
     parser.add_argument(
         "--overlay",
@@ -61,8 +61,10 @@ def main():
         help="skip writing QC images with detections drawn on them",
     )
     args = parser.parse_args()
+    if args.output_root:   # relative to where it was started, before changing directory
+        args.output_root = os.path.abspath(args.output_root)
 
-    # the weight fetcher and scripts resolve paths relative to the repo root
+    # the example's data paths below are relative to the repository root
     os.chdir(REPO_DIR)
     from sscd_libs.fetch import fetch_weights
     from sscd_libs.outputs import reserve_eval_dir, reserve_run_dir

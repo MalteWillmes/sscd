@@ -101,3 +101,15 @@ def test_manual_focus_job_state(tmp_path):
     recorded = json.loads((d / "run_info.json").read_text())
     assert recorded["status"] == "completed"                     # the run itself is unaffected
     assert recorded["manual_focus_job"]["status"] == "failed"
+
+
+
+def test_a_late_starting_apply_shows_as_running(tmp_path):
+    from sscd_libs.jobs import MANUAL_FOCUS_LOCK, manual_focus_state
+    from sscd_libs.runcontrol import RunLock
+
+    d = _run(tmp_path, "2026-01-01_1000_late", {"status": "completed",
+                                                "manual_focus_job": {"status": "failed", "error": "slow"}})
+    lock = RunLock(d, MANUAL_FOCUS_LOCK)
+    assert lock.acquire()
+    assert manual_focus_state(d)["state"] == "running"

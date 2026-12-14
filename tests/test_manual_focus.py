@@ -134,3 +134,20 @@ def test_apply_a_manual_focus_to_the_example_run(tmp_path):
     assert (paths.overlays / "Tummel 60300_overlay.jpg").exists()
     assert len(list(paths.transects.glob("Tummel 60300_*.jpg"))) == 5
     assert mf.review_queue(paths)[0]["state"] == "applied"
+
+
+
+def test_an_interrupted_apply_can_be_applied_again(tmp_path):
+    import manual_focus
+    from sscd_libs.runcontrol import RunControl
+
+    paths = _fake_run(tmp_path)
+    # an earlier apply wrote B's manual focus to focus.csv, then failed before marking it applied
+    focus = pd.read_csv(paths.focus_csv)
+    leftover = pd.DataFrame([["B", "focus", None, "manual", 0, 185, 110, 235, 170, 210.0, 140.0]],
+                            columns=FOCUS_HEADER)
+    pd.concat([focus, leftover.astype(focus.dtypes.to_dict())]).to_csv(paths.focus_csv, index=False)
+    mf.save_decision(paths, "B", "no_focus", note="regenerated")   # decided differently since
+    manual_focus.apply_corrections(paths, json.loads(paths.info.read_text()), RunControl(paths.root))
+    assert pd.read_csv(paths.focus_csv)["scale_id"].tolist() == ["A"]      # leftover replaced, not skipped
+    assert mf.review_queue(paths)[0]["state"] == "applied"

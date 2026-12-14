@@ -86,8 +86,8 @@ def _save(paths, queue, scale_id, decision, point=None, note=""):
             mf.save_decision(paths, scale_id, "focus", *point)
         else:
             mf.save_decision(paths, scale_id, "no_focus", note=note)
-    except ValueError as err:
-        st.session_state.mf_error = str(err)
+    except (ValueError, OSError) as err:   # OSError: e.g. the corrections file open in Excel
+        st.session_state.mf_error = f"Not saved: {err}"
         return
     nxt = _next_pending(queue, scale_id)
     if nxt:
@@ -97,8 +97,8 @@ def _save(paths, queue, scale_id, decision, point=None, note=""):
 def _undo(paths, scale_id):
     try:
         mf.remove_decision(paths, scale_id)
-    except ValueError as err:
-        st.session_state.mf_error = str(err)
+    except (ValueError, OSError) as err:
+        st.session_state.mf_error = f"Not undone: {err}"
     _points(paths.root.name).pop(scale_id, None)
 
 
@@ -165,8 +165,13 @@ def _review_one(paths, run_dir, queue, open_items, info):
         points[scale_id] = (int(item["x_px"]), int(item["y_px"]))
     point = points.get(scale_id)
 
-    jpg = mf.scale_jpg(paths, info["input_dir"], scale_id)
-    full, overview = _load_scale(str(jpg), jpg.stat().st_mtime)
+    try:
+        jpg = mf.scale_jpg(paths, info["input_dir"], scale_id)
+        full, overview = _load_scale(str(jpg), jpg.stat().st_mtime)
+    except (OSError, ValueError) as err:
+        st.error(f"The image of {scale_id} cannot be shown: {err}. (work/scales was deleted and the run's "
+                 "input folder has moved or changed?)")
+        return
     box = mf.focus_box_size(paths, full.width)
     to_overview = overview.width / full.width
 
@@ -225,6 +230,9 @@ def _export(paths, info):
         include = st.checkbox("Also export the foci SSCD detected itself (marked as unverified - check them "
                               "before training)", key="mf_export_detected")
         if st.button("Export focus annotations"):
-            with st.spinner("Exporting..."):
-                out, n = mf.export_annotations(paths, info["input_dir"], include_detected=include)
-            st.success(f"{n} annotation(s) written to `{Path(out)}`")
+            try:
+                with st.spinner("Exporting..."):
+                    out, n = mf.export_annotations(paths, info["input_dir"], include_detected=include)
+                st.success(f"{n} annotation(s) written to `{Path(out)}`")
+            except (OSError, ValueError) as err:
+                st.error(f"Export failed: {err}. (A file of the previous export open in another program?)")

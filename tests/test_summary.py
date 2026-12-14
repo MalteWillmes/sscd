@@ -34,3 +34,13 @@ def test_scale_ids_with_underscores():
     circuli = pd.DataFrame({"scale_id": ["N Esk_2018_1"], "angle_deg": [45], "spacing_px": [None]})
     s = sscd.scales_summary(["N Esk_2018_1"], focus, ["N Esk_2018_1_45"], circuli)
     assert s.loc[0, "n_transects"] == 1 and s.loc[0, "total_n_circuli"] == 1
+
+
+
+def test_circuli_beyond_the_outline_are_marked():
+    circuli = pd.DataFrame({"scale_id": ["A", "A", "A", "B"], "angle_deg": [0, 0, 90, 0],
+                            "dist_from_focus_px": [520.0, 600.0, 100.0, 50.0]})   # 520: within 5%
+    morph = {"A": {"radius_0_px": 500.0, "radius_90_px": None}}   # no radius at 90; B: no outline
+    marked = sscd.mark_beyond_outline(circuli, morph)["beyond_outline"]
+    assert marked.tolist()[:2] == [False, True]
+    assert pd.isna(marked.iloc[2]) and pd.isna(marked.iloc[3])

@@ -131,10 +131,10 @@ class Evaluator:
                         det[dects[d][0]][jmax] = 1  # flag as already 'seen'
                         # print("TP")
                         #breakpoint()
-                        cx_det = int((dects[d][3][2] + dects[d][3][0])/2)
-                        cy_det = int((dects[d][3][3] + dects[d][3][1])/2)
-                        cx_gt = int((gt[jmax][3][2] + gt[jmax][3][0])/2)
-                        cy_gt = int((gt[jmax][3][3] + gt[jmax][3][1])/2)
+                        cx_det = (dects[d][3][2] + dects[d][3][0])/2
+                        cy_det = (dects[d][3][3] + dects[d][3][1])/2
+                        cx_gt = (gt[jmax][3][2] + gt[jmax][3][0])/2
+                        cy_gt = (gt[jmax][3][3] + gt[jmax][3][1])/2
                         centerError[d] = ((cx_det - cx_gt)**2 + (cy_det - cy_gt)**2)**0.5
                         #print(centerError[d])
                     else:
@@ -151,8 +151,8 @@ class Evaluator:
                     "imageName" : [item[0] for item in dects], 
                     "class" : c,
                     "score" : [item[2] for item in dects],
-                    "cx_det" : [int((item[3][2] + item[3][0])/2) for item in dects],
-                    "cy_det" : [int((item[3][3] + item[3][1])/2) for item in dects],
+                    "cx_det" : [(item[3][2] + item[3][0])/2 for item in dects],
+                    "cy_det" : [(item[3][3] + item[3][1])/2 for item in dects],
                     "iou_max" : iou_max,
                     "TP" : TP, 
                     "FP" : FP,
@@ -169,8 +169,8 @@ class Evaluator:
                 cl_gts_details = {
                     'imageName': [item[0] for item in gts],
                     "class" : c,
-                    "cx_gt" : [int((item[3][2] + item[3][0])/2) for item in gts],
-                    "cy_gt" : [int((item[3][3] + item[3][1])/2) for item in gts],
+                    "cx_gt" : [(item[3][2] + item[3][0])/2 for item in gts],
+                    "cy_gt" : [(item[3][3] + item[3][1])/2 for item in gts],
                     'detected': cl_gts_hit
                     }
             

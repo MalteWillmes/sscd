@@ -12,6 +12,7 @@ going if the browser tab is closed, and are listed again when the app reopens.
 """
 
 import collections
+import os
 import time
 from pathlib import Path
 
@@ -88,9 +89,13 @@ weights_ok = all(p.exists() for p in WEIGHTS_SENTINELS)
 if not weights_ok:
     st.warning("The trained detector weights (~790 MB) are not installed yet.")
     if st.button("Download weights"):
-        with st.spinner("Downloading and extracting the weights - this takes a few minutes..."):
-            fetch_weights()
-        st.rerun()
+        try:
+            with st.spinner("Downloading and extracting the weights - this takes a few minutes..."):
+                fetch_weights()
+            st.rerun()
+        except Exception as err:  # network, disk or an incomplete download: say so, don't crash
+            st.error(f"Downloading the weights failed: {err}. Try again, or run "
+                     "`uv run python -m sscd_libs.fetch weights` in the SSCD folder.")
 
 
 # --- new run --------------------------------------------------------------------
@@ -104,7 +109,7 @@ def _browse_start():
     current = Path(st.session_state.img_dir.strip().strip('"') or ".").expanduser()
     # allowed first: input_dir_allowed checks without opening the path
     if st.session_state.img_dir.strip() and input_dir_allowed(current, settings) and current.is_dir():
-        return current.resolve()
+        return Path(os.path.abspath(current))
     return browse_shortcuts(settings)[0]
 
 
@@ -138,7 +143,7 @@ def _place_label(place):
     return "Home" if place == Path.home() else str(place)
 
 
-if dialog_available(settings):
+if dialog_available(settings, st.context.headers.get("Host")):
     col_path, col_dialog = st.columns([4, 1], vertical_alignment="bottom")
 else:  # on a server the dialog would open on the server's screen
     col_path, col_dialog = st.container(), None
@@ -208,7 +213,7 @@ if folder.get("duplicates"):
     st.warning(f"**{n} image(s) are identical copies of another image in this folder** and would be "
                f"processed - and counted in the results - twice. Consider removing the copies:\n\n{listed}")
 
-run_name = st.text_input("Run name (optional)", placeholder="e.g. N-Esk-2018",
+run_name = st.text_input("Run name (optional)", placeholder="e.g. N-Esk-2018", max_chars=60,
                          help="Appended to the run folder name: <date>_<time>_<run name>")
 angles_text = st.text_input("Transect angles (degrees)", value="0, 45, 90, 135, 180",
                             help="Directions of the radial transects from the focus: 0 = right, 90 = up")
@@ -242,7 +247,7 @@ def _just_started():
 
 
 if st.button("Start run", type="primary", disabled=not can_start) and not _just_started():
-    run_dir = start_run(folder["path"], run_name.strip(), angles, settings, overlays=overlays,
+    run_dir = start_run(folder["path"], run_name.strip(), angles, overlays=overlays,
                         plot_dets=plot_dets, per_image_files=per_image, max_circuli=max_circuli,
                         focus_retry=focus_retry, focus_low_threshold=focus_low_threshold)
     st.query_params["run"] = run_dir.name
@@ -282,7 +287,8 @@ def run_panel(run_dir):
     elif status == "failed":
         st.error(f"{label}: {s['error'] or 'see the log below'}")
     elif status == "stopped":
-        st.warning(f"{label}. The results written so far are kept in `{s['run_dir']}`")
+        st.warning(f"{label}. Its images and log are kept in `{s['run_dir']}`; the results tables are "
+                   "only written by a run that completes - start a new run to get them.")
     else:
         st.info(label)
     if s["input_dir"]:

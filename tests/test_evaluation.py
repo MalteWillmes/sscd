@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pandas as pd
+import pytest
 from PIL import Image
 
 from conftest import REPO_DIR
@@ -29,8 +30,12 @@ def _ap(out):
 def test_bundled_example(tmp_path):
     result, out = _evaluate(tmp_path, EXAMPLE / "imgs", EXAMPLE / "anns", EXAMPLE / "detections.csv")
     assert result.returncode == 0, result.stderr[-2000:]
-    assert 80 < _ap(out) <= 100
-    assert len(pd.read_csv(out / "results" / "results_by_image.csv")) == 7
+    assert _ap(out) == 95.57
+    by_image = pd.read_csv(out / "results" / "results_by_image.csv")
+    assert len(by_image) == 7
+    assert (by_image["TP"].sum(), by_image["FP"].sum(), by_image["FN"].sum()) == (455, 38, 17)
+    text = (out / "results" / "evaluation_results.txt").read_text()
+    assert "MCE: 1.3753" in text          # mean centre error from exact (not truncated) box centres
 
 
 def test_manual_foci_are_not_evaluated_as_detections(tmp_path):
@@ -68,3 +73,17 @@ def test_annotation_without_boxes_and_missing_annotations(tmp_path):
     result, out = _evaluate(tmp_path, imgs, anns, EXAMPLE / "detections.csv", "--missing_anns", "empty")
     assert result.returncode == 0, result.stderr[-2000:]
     assert (out / "results" / "evaluation_results.txt").exists()
+
+
+
+def test_label_with_spaces_gives_a_clear_error(tmp_path):
+    from sscd_libs.data_processing import pascal_to_evaltxt
+
+    (tmp_path / "a.xml").write_text("<annotation><object><name>my circulus</name><bndbox><xmin>1</xmin>"
+                                    "<ymin>1</ymin><xmax>5</xmax><ymax>5</ymax></bndbox></object></annotation>")
+    with pytest.raises(ValueError, match="single words"):
+        pascal_to_evaltxt(str(tmp_path), "a", str(tmp_path))
+    (tmp_path / "b.xml").write_text("<annotation><object><name> circulus </name><bndbox><xmin>1</xmin>"
+                                    "<ymin>1</ymin><xmax>5</xmax><ymax>5</ymax></bndbox></object></annotation>")
+    pascal_to_evaltxt(str(tmp_path), "b", str(tmp_path))      # surrounding spaces: stripped
+    assert (tmp_path / "b.txt").read_text().split() == ["circulus", "1", "1", "5", "5"]

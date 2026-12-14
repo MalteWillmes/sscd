@@ -91,6 +91,7 @@ def retry_focus(scale_ids, scales_dir, work_dir, detect_focus, low_threshold, pr
     found = best_focus_box(detect_focus(str(padded_dir), None, None, progress))
     if len(found):
         found = found.copy()
+        area_padded = (found["xmax"] - found["xmin"]) * (found["ymax"] - found["ymin"])
         dx = found["img_id"].map(lambda s: offsets[s][0])
         dy = found["img_id"].map(lambda s: offsets[s][1])
         w = found["img_id"].map(lambda s: sizes[s][0])
@@ -99,10 +100,14 @@ def retry_focus(scale_ids, scales_dir, work_dir, detect_focus, low_threshold, pr
         found["xmax"] = (found["xmax"] - dx).clip(lower=0).combine(w, min)
         found["ymin"] = (found["ymin"] - dy).clip(lower=0).combine(h, min)
         found["ymax"] = (found["ymax"] - dy).clip(lower=0).combine(h, min)
+        area = (found["xmax"] - found["xmin"]) * (found["ymax"] - found["ymin"])
+        # a box (mostly) in the padding is no focus of the scale
+        found = found[area >= 0.5 * area_padded].copy()
         found["img_prop"] = (found["xmax"] - found["xmin"]) * (found["ymax"] - found["ymin"]) / (w * h)
         found["focus_method"] = "padded"
         rescued.append(found)
-        remaining = [s for s in remaining if s not in set(found["img_id"])]
+        found_ids = set(found["img_id"])
+        remaining = [s for s in remaining if s not in found_ids]
 
     # --- B. lower score threshold, on the original images
     if remaining and low_threshold:

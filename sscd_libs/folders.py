@@ -28,17 +28,26 @@ print(path or "")
 """
 
 
-def dialog_available(settings):
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+
+
+def dialog_available(settings, host=None):
     """The OS folder dialog opens on the computer running the app, so it is only
-    offered when the app is used locally (no allowed_input_roots, i.e. not a server)."""
-    return not settings["allowed_input_roots"]
+    offered when the app is used on that computer: the browser addresses it as
+    localhost (`host`: the request's Host header), and no allowed_input_roots are set
+    (i.e. not a server)."""
+    on_this_computer = host is None or host.rsplit(":", 1)[0].lower() in LOCAL_HOSTS
+    return on_this_computer and not settings["allowed_input_roots"]
 
 
 def choose_folder_dialog(initial_dir=None):
     """Show the OS folder dialog; returns the chosen folder, or None if cancelled."""
-    result = subprocess.run(  # noqa: S603 - our own script, run with this Python
-        [sys.executable, "-c", _DIALOG_SCRIPT, str(initial_dir or "")],
-        capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(  # noqa: S603 - our own script, run with this Python
+            [sys.executable, "-c", _DIALOG_SCRIPT, str(initial_dir or "")],
+            capture_output=True, text=True, check=False, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise OSError("no folder was chosen within 10 minutes") from None
     if result.returncode != 0:
         raise OSError(result.stderr.strip().splitlines()[-1] if result.stderr.strip()
                       else "the folder dialog could not be opened")
@@ -86,14 +95,17 @@ def path_parts(path, settings):
 
 
 def recent_input_dirs(root, settings, n=8):
-    """Image folders of the most recent runs (newest first, each once), if they still exist."""
+    """Image folders of the most recent runs (newest first, each once), if they still exist.
+    Only the 50 most recent runs are looked at; allowed folders are checked before they
+    are opened (see input_dir_allowed)."""
     runs_dir = Path(root) / "runs"
     if not runs_dir.is_dir():
         return []
     folders = []
-    for run in sorted((d for d in runs_dir.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True):
+    runs = sorted((d for d in runs_dir.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)[:50]
+    for run in runs:
         folder = (read_json(run / "run_info.json") or {}).get("input_dir")
-        if folder and folder not in folders and Path(folder).is_dir() and input_dir_allowed(folder, settings):
+        if folder and folder not in folders and input_dir_allowed(folder, settings) and Path(folder).is_dir():
             folders.append(folder)
             if len(folders) == n:
                 break

@@ -31,7 +31,6 @@ repos:
     rev: v1.5.0
     hooks:
     - id: detect-secrets
-      args: [--exclude-files=django/src/fixtures/users.json]
 
   - repo: local
     hooks:

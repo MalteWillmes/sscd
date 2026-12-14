@@ -76,11 +76,9 @@ def main():
         "--run_dir", str(run_dir),
         "--transect_angles", "0", "45", "90", "135", "180",
         "--plot_dets", str(not args.no_plots),
+        "--overlays", str(args.overlay),
         reserved_dir=run_dir,
     )
-
-    if args.overlay:
-        run("overlay_detections.py", "--run_dir", str(run_dir))
 
     if args.eval:
         eval_dir = reserve_eval_dir(args.output_root, "example")
@@ -89,7 +87,7 @@ def main():
             "--img_dir", "./data/eval_example/imgs/",
             "--anns_dir", "./data/eval_example/anns/",
             "--dets_csv", "./data/eval_example/detections.csv",
-            "--iou_threshould", "0.5",
+            "--iou_threshold", "0.5",
             "--eval_dir", str(eval_dir),
             "--plot_dets_vs_anns", str(not args.no_plots),
             "--sep_plots", "True",

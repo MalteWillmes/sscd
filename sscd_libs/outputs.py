@@ -1,25 +1,32 @@
 """
 Where SSCD writes its results, and how an output folder is organised.
 
-All runs live under one output root (default: C:\\sscd_outputs on Windows, else ~/sscd_outputs; change it with
-the SSCD_OUTPUT_ROOT environment variable or --output_root):
+All runs live under one output root (see output_root(): --output_root, else
+$SSCD_OUTPUT_ROOT, else the settings file, else C:\\sscd_outputs on Windows /
+~/sscd_outputs elsewhere):
 
     <output root>/
         runs/<YYYY-MM-DD_HHMM>[_<name>]/          one folder per sscd.py run
-            run_info.json                          inputs, parameters, versions, counts
-            sscd.log
-            results/   circuli.csv, focus.csv, scales_summary.csv
-            overlays/  <scale>_overlay.jpg         (overlay_detections.py)
+            run_info.json                          inputs, parameters, versions, status, counts
+            sscd.log, progress.json                log; live progress (read by the GUI)
+            console.log, STOP                      runs started from the GUI; a stop request
+            results/   circuli.csv, focus.csv, scales_summary.csv, outlines.csv,
+                       focus_corrections.csv (manual focus), per_image/
+            overlays/  <scale>_overlay.jpg         (--overlays True / overlay_detections.py)
+            annotations/focus/                     manual foci exported as Pascal VOC
             work/                                  images of each step (deletable once checked;
                                                    overlays then use the original input images)
                 scales/                            jpeg copies of the input scales
                 focus/                             focus drawn on each scale; no_focus/, second_pass/
+                outline/                           outline and radii drawn on each scale
                 transects/                         the transect images
                 circuli/                           circuli drawn on each transect; no_circuli/
         evaluations/<YYYY-MM-DD_HHMM>[_<name>]/   one folder per eval_detector.py run
             eval_info.json, eval.log, results/, plots/
+        .run_slots/                                locks limiting the runs at a time
 
-Nothing is ever deleted: every run gets a new folder.
+Every run gets a new folder. Applying manual focus corrections adds to a run's
+results tables; nothing else is changed afterwards.
 """
 
 import json

@@ -6,7 +6,7 @@ debug: false
 default_branch_name: nina
 docker: false
 email: bruno@dmpstats.com
-notebook: true
+notebook: false
 notebook_type: jupyter
 project_name: Salmon Scale Circuli Detector
 project_slug: sscd

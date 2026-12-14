@@ -45,16 +45,18 @@ An important caveat in the evaluation process is the quality of the annotation d
 
 ## Evaluation walkthrough example
 
-  - In order to proceed with this example, it is assumed that:
-    1. Detection has already been run on a set of images via the `sscd.py` interface.
-    2. *LabelImg* has been correctly installed.
+  - In order to proceed with this example, it is assumed that detection has already been run on a
+    set of images (with `sscd.py` or the web app).
 
 
   - During the detection step, jpg images of scales and transects used in detection are stored in the run folder's `work/scales` and `work/transects` subdirectories (`<output root>/runs/<run>/work/...`, see the [README](../README.md#outputs)).
 
   - The example described here refers to the evaluation of the circulus detector.
 
-  - To evaluate the performance of the focus detector, specify directory paths and labels' class name (`focus`) accordingly.
+  - To evaluate the performance of the focus detector, use the scale images in `work/scales`, the
+    run's `results/focus.csv` and the label `focus` instead. `focus.csv` holds the most confident
+    focus box of each scale, so this evaluates the focus that SSCD actually used; foci set by hand
+    ([manual focus](../README.md#manual-focus)) are left out.
 
 
 ### 1. Setting-up directories and files to use in evaluation
@@ -63,7 +65,7 @@ An important caveat in the evaluation process is the quality of the annotation d
 
 - Select and copy the images to be used in the evaluation from the directory containing the transect images generated during detection (`<run folder>/work/transects`) to a dedicated subdirectory (e.g. `<some_path>/eval_circuli_detector/imgs`).
 
-- Create a new subdirectory to take the annotation files (e.g. `<some_path>/eval_circuli_detector/anns`)
+- Create a new subdirectory to take the annotation files (e.g. `<some_path>/eval_circuli_detector/anns`). Every image needs an annotation file - also an image without any circulus, saved with no boxes. (Otherwise the evaluation stops and lists the images without one; `--missing_anns empty` evaluates them as having no labelled objects.)
 
 - The detections to evaluate are the run's `<run folder>/results/circuli.csv` (for the focus detector: `results/focus.csv`); it can be passed to `--dets_csv` directly. Only the images in the `imgs` subdirectory are evaluated.
 
@@ -86,7 +88,7 @@ An important caveat in the evaluation process is the quality of the annotation d
 
   ![](../docs/images/labelImg_PascalVOC.jpg)
 
-- On the right-hand side panel, tick the box "use default label" and type `circulus` on the adjacent text box
+- On the right-hand side panel, tick the box "use default label" and type `circulus` on the adjacent text box. (The class names are listed in `data/labelImg_sscd_classes.txt`; labels must match them exactly.)
 
   ![](../docs/images/labelImg_default_label.jpg)
 
@@ -113,8 +115,19 @@ From the SSCD directory, run:
 uv run python eval_detector.py --img_dir "<some_path>/eval_circuli_detector/imgs" --anns_dir "<some_path>/eval_circuli_detector/anns" --dets_csv "<run folder>/results/circuli.csv" --eval_name "circuli-2024-check" --sep_plots True
 ```
 
-(one line, so it works in PowerShell and cmd as well as bash; `--iou_threshould 0.5` and
+(one line, so it works in PowerShell and cmd as well as bash; `--iou_threshold 0.5` and
 `--plot_dets_vs_anns True` are the defaults)
+
+### 4. Read the results
+
+The metrics are printed and saved in the new evaluation folder,
+`<output root>/evaluations/<date>_<time>_circuli-2024-check/results/evaluation_results.txt`:
+average precision (AP), F<sub>1</sub>, mean centre error (MCE, pixels) and the precision and recall
+curve. Compare AP and F<sub>1</sub> with the [table above](#evaluation-metrics-on-test-set-on-latest-training).
+`results/results_by_image.csv` gives the true and false positives and misses per image, and
+`plots/` shows the detections against the annotations of each image - look at these before
+concluding that the detector got worse. The bundled example (`uv run python run_example.py --eval`)
+shows the whole process on 7 annotated transects.
 
 
 

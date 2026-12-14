@@ -81,3 +81,8 @@ def test_full_run_of_the_example_scales(tmp_path):
     outlines = pd.read_csv(run_dir / "results" / "outlines.csv")
     assert set(outlines["scale_id"]) == set(summary.index) and len(outlines) > 100
     assert progress["stages"]["outline"]["failed"] == 1
+    # the results tables have exactly the documented columns (README: Outputs)
+    import sscd
+    for name, columns in (("circuli.csv", sscd.CIRCULI_COLUMNS), ("focus.csv", sscd.FOCUS_COLUMNS),
+                          ("outlines.csv", sscd.OUTLINE_COLUMNS)):
+        assert list(pd.read_csv(run_dir / "results" / name, nrows=0).columns) == columns

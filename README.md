@@ -30,8 +30,10 @@ This is a fork of [NINAnor/sscd](https://github.com/NINAnor/sscd), updated for T
 2. Get the code: `git clone https://github.com/MalteWillmes/sscd.git` (or download the ZIP).
 3. Start the web app: double-click `start_sscd.bat` (Windows) or run `./start_sscd.sh` (Linux/macOS).
 
-The first start installs everything (a few minutes) and offers to download the trained weights
-(~790 MB). Windows: see [Quick notes](#quick-notes-windows-paths) for long paths and Dropbox.
+The first start installs everything (a few minutes, including a suitable Python - SSCD needs
+3.11 or 3.12) and offers to download the trained weights (~790 MB, into the SSCD folder's
+`data/` - in a Dropbox/OneDrive folder they are synced too). Windows: see
+[Quick notes](#quick-notes-windows-paths) for long paths and Dropbox.
 
 **For the command line / development**, set up the environment in the SSCD folder:
 
@@ -45,10 +47,10 @@ Re-run `uv sync --dev --extra gui` after pulling changes (plain `uv sync` remove
 
 ## Outputs
 
-Every run gets a new folder; nothing is overwritten. The **output root** is `C:\sscd_outputs`
-by default (`~/sscd_outputs` on Linux/macOS, or if `C:\` is not writable). Change it with the
-`SSCD_OUTPUT_ROOT` environment variable, `output_root` in the [settings file](#settings-shared-server)
-or `--output_root`.
+Every run gets a new folder; results are never overwritten (applying [manual focus](#manual-focus)
+corrections adds to a run's tables). The **output root** is, in this order: `--output_root`, the
+`SSCD_OUTPUT_ROOT` environment variable, `output_root` in the [settings file](#settings-shared-server),
+or by default `C:\sscd_outputs` (`~/sscd_outputs` on Linux/macOS, or if `C:\` is not writable).
 
 ```
 <output root>
@@ -64,7 +66,8 @@ or `--output_root`.
  │    │    └── per_image/         one txt per image (--dets_separate_files True)
  │    ├── overlays/              <scale>_overlay.jpg: outline and circuli drawn on the scale
  │    ├── annotations/focus/     manual foci exported as training data (Pascal VOC)
- │    └── work/                  images of each step - can be deleted once checked
+ │    └── work/                  images of each step - can be deleted once checked (keep
+ │                               transects/ to evaluate the circuli detector)
  │         ├── scales/           jpeg copies of the input scales
  │         ├── focus/            focus drawn on each scale; no_focus/, second_pass/
  │         ├── outline/          outline, length and radii drawn on each scale
@@ -76,10 +79,12 @@ or `--output_root`.
 **`circuli.csv`**: `scale_id`, `transect_id` (`<scale id>_<angle>`), `angle_deg`, `circulus_nr`
 (from the focus outwards), `class_name`, `score`, `spacing_px` (to the previous circulus),
 `dist_from_focus_px`, `x_px`/`y_px` (centre on the scale image), `xmin`...`ymax` (box in the
-transect image). Distances are in pixels of the original image.
+transect image). Distances are in pixels of the original image. Only transects with circuli
+appear; `scales_summary.csv` lists every scale and its transects without circuli.
 
 **`focus.csv`**: `scale_id`, `class_name`, `score`, `focus_method`, `n_focus_boxes`,
-`xmin`...`ymax` (box), `x_px`/`y_px` (centre).
+`xmin`...`ymax` (box), `x_px`/`y_px` (centre). Only scales with a focus appear; a focus set by
+hand has no `score`.
 
 **`scales_summary.csv`**: `scale_id`, `focus_found`, `focus_score`, `focus_method`,
 `n_focus_boxes`, `n_transects`, `total_n_circuli`, `mean_n_circuli` (per transect with at least
@@ -99,7 +104,7 @@ closed polygon in pixels of the scale image.
   scale lies in the image; `solidity` = area / convex hull area.
 - `radius_<angle>_px`: distance from the focus to the outline along each transect angle - the
   scale radius for back-calculation, measured on the same transects as the circuli.
-- `outline_flags` - check these scales (outlines drawn in `work/outline/`):
+- `outline_flags` - check these scales (outlines drawn in `work/outline/` with `--plot_dets True`):
   - `touches the image border`: the scale is cut off, so its area, perimeter and length are
     too small (the radii along transects that don't reach the cut are unaffected). In the VI
     images this is the case for 99 of 110 scales, whose posterior field runs off the bottom
@@ -145,18 +150,23 @@ For each of these scales:
 - *No usable focus* with a reason (e.g. regenerated scale), recorded as `review_note`.
 
 *Apply* then cuts the transects and detects the circuli for the corrected scales, with the run's
-own settings, and adds them to the run's results (`focus_method = manual`), overlays included.
-It runs in the background and in the queue, like a run. Only scales without a focus can be
-corrected; nothing already in the results changes.
+own settings, and adds them to the run's results (`focus_method = manual`) - and to the overlays,
+if the run drew overlays. It runs in the background and in the queue, like a run, one apply at a
+time per run. Only scales without a focus can be corrected; nothing already in the results
+changes. If applying fails, the results are unchanged and it can be applied again.
 
 - The focus box of a manual focus - which sets the transect width (half its shorter side) - has
   the median size of the foci detected in the same run.
 - The clicks are kept in `results/focus_corrections.csv`; `run_info.json` records each apply.
-- *Export as training data* writes the manual foci as Pascal VOC annotations, with the scale
-  images, to `annotations/focus/` - training data for the focus detector, and ground truth for
-  `eval_detector.py`. Optionally with the detector's own foci, marked as unverified.
+- *Export as training data* writes the manual foci as Pascal VOC annotations to
+  `annotations/focus/` (`images/`, `xml/` and a `manifest.csv`; an earlier export is replaced) -
+  training data for the focus detector, and ground truth for evaluating another run or a
+  retrained detector on these scales with `eval_detector.py`. Optionally with the detector's own
+  foci, marked as unverified in the manifest.
 
-From the command line (e.g. with a corrections file written by hand):
+From the command line, e.g. with a corrections file written by hand - a CSV with the columns
+`scale_id`, `decision` (`focus` or `no_focus`), `x_px`, `y_px` (focus centre, in pixels of the
+scale image) and `note`:
 
 ```bash
 uv run python manual_focus.py apply --run_dir "<run folder>"
@@ -174,7 +184,8 @@ max_concurrent_runs = 1
 ```
 
 The app has no login and only listens on `localhost` (`.streamlit/config.toml`); expose it
-through a reverse proxy with single sign-on.
+through a reverse proxy with single sign-on. Everyone who can open it can see, stop and correct
+every run.
 
 
 ## Command line
@@ -186,8 +197,11 @@ uv run python overlay_detections.py --latest    # draw detections of the latest 
 uv run python manual_focus.py apply --run_dir "<run folder>"   # add foci set by hand (see Manual focus)
 ```
 
-In VS Code: select the project's `.venv` as interpreter, then use the configurations under
-*Run and Debug* (GUI, example, a folder of scales, overlays).
+In VS Code: select the environment as interpreter (*Python: Select Interpreter*) - the
+project's `.venv` after `uv sync`, or the one `start_sscd.bat` made in
+`%LOCALAPPDATA%\sscd\envs\` (or your `UV_PROJECT_ENVIRONMENT`) - then use the configurations under
+*Run and Debug* (GUI, example, a folder of scales, overlays). Yes/no options take `True`/`False`
+(also `true`/`false`, `1`/`0`).
 
 ### `sscd.py` options
 
@@ -197,8 +211,8 @@ In VS Code: select the project's `.venv` as interpreter, then use the configurat
 | `--run_name` | Appended to the run folder name | |
 | `--output_root` | Root folder for all outputs | `$SSCD_OUTPUT_ROOT`, else `C:\sscd_outputs` (Windows) / `~/sscd_outputs` |
 | `--run_dir` | Write to exactly this new/empty folder instead | |
-| `--transect_angles` | Transect directions in degrees (0 = right, 90 = up) | `0 45 90 135 180` |
-| `--plot_dets` | Save the detections drawn on the images (`work/focus`, `work/circuli`) | `True` |
+| `--transect_angles` | Transect directions in degrees (0 = right, 90 = up); each used once, as 0-359 | `0 45 90 135 180` |
+| `--plot_dets` | Save the detections and outlines drawn on the images (`work/focus`, `work/outline`, `work/circuli`) | `True` |
 | `--dets_separate_files` | Also one txt per image (`results/per_image/`) | `False` |
 | `--transect_max_boxes` | Maximum detections per transect | `500` |
 | `--overlays` | Draw overlays at the end of the run | `False` (GUI: `True`) |
@@ -235,17 +249,20 @@ uv run python eval_detector.py --img_dir "./data/eval_example/imgs/" --anns_dir 
 
 | Option | Description | Default |
 |---|---|---|
-| `--img_dir` | Images to evaluate (`.jpg`, e.g. a run's `work/transects`) | |
-| `--anns_dir` | Annotations: Pascal VOC XML (or evaluator `.txt`) | |
-| `--dets_csv` | A run's `results/circuli.csv` or `results/focus.csv` (or a CSV with `img_id`, `class_name`, `score`, `xmin`, `ymin`, `xmax`, `ymax`) | |
-| `--iou_threshould` | IoU needed for a true positive (spelling as in the code) | `0.5` |
+| `--img_dir` | Images to evaluate (`.jpg`/`.jpeg`, e.g. a run's `work/transects` or `work/scales`) | |
+| `--anns_dir` | Annotations: Pascal VOC XML (or evaluator `.txt`), one file per image | |
+| `--dets_csv` | A run's `results/circuli.csv` or `results/focus.csv` (or a CSV with `img_id`, `class_name`, `score`, `xmin`, `ymin`, `xmax`, `ymax`); foci set by hand are left out | |
+| `--iou_threshold` | IoU needed for a true positive (`--iou_threshould`, the original spelling, also works) | `0.5` |
+| `--missing_anns` | Images without an annotation file: `stop`, or `empty` - evaluate them as having no labelled objects | `stop` |
 | `--eval_name` / `--output_root` / `--eval_dir` | Where to write, as for `sscd.py` | |
 | `--plot_dets_vs_anns` | Plot detections vs annotations | `True` |
 | `--sep_plots` | Separate plots for detections and annotations (`False` recommended for focus) | `False` |
 | `--get_details` | Per-detection and per-annotation details | `False` |
 
 Outputs (`<output root>/evaluations/...`): `results/evaluation_results.txt`,
-`results/results_by_image.csv`, `results/circulus_PRC.png`, `plots/`, `eval.log`, `eval_info.json`.
+`results/results_by_image.csv`, `results/<class>_PRC.png` (precision-recall curve, e.g.
+`circulus_PRC.png`), with `--get_details` also `results/det_details.csv` and `gt_details.csv`,
+`plots/`, `eval.log`, `eval_info.json`.
 
 A detection is a true positive if its IoU (overlap / union with an annotation box) is at least
 the threshold; extra detections on the same annotation are false positives. Annotations are
@@ -265,17 +282,18 @@ and tools are in the [original SSCD repository](https://bitbucket.org/ffl-salmon
 ## Development
 
 ```bash
-uv run python -m pytest                  # all tests (~2 min; slow ones need the weights)
-uv run python -m pytest -m "not slow"    # fast tests only
+uv run python -m pytest                  # all tests (~4 min; slow ones need the weights)
+uv run python -m pytest -m "not slow"    # fast tests only (no weights needed)
 ```
 
-GitHub runs the tests (*Tests*) and the pre-commit checks (*CI*) on every push. To run the
+GitHub runs the tests (*Tests*: all on Linux, the fast ones on Windows) and the pre-commit
+checks (*CI*) on every push. To run the
 checks locally: `uv tool install pre-commit`, `pre-commit install`, `pre-commit run --all-files`
 (not possible where `.exe` launchers in user folders are blocked). Formatting on save is off in
 VS Code so that files keep upstream's style.
 
-Template updates: `uvx --with copier-template-extensions copier update --trust --defaults`
-(`.copier-answers.yml` still has `notebook: true`; this fork has no notebooks).
+Updates from the NINA Python template (for maintainers):
+`uvx --with copier-template-extensions copier update --trust --defaults`.
 
 ## Quick notes (Windows paths)
 

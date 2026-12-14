@@ -84,7 +84,7 @@ def detections_as_df(detections_tf, img_orig_wh, img_id, class_names):
 
     # Convert bounding boxes limits from relative to absolute
     boxes_abs = boxes * np.tile(img_orig_wh, 2)
-    # Round coords to integers
+    # to whole pixels (truncated, as in the original implementation)
     boxes_abs = tf.cast(boxes_abs, tf.int32).numpy()
 
     # Convert from tensors to dataframe
@@ -163,10 +163,8 @@ def plot_detections(
     draw_det_num : bool, optional
         Option to add detection (and annotation) counters to the plot, to help visual inspection.
         The default is False.
-    fig_w : float, optional
-        figure width of the image plot. The default is 30.
-    fig_h : TYPE, optional
-        figure height of the image plot. The default is 30.
+    fig_w, fig_h : float, optional
+        figure width and height (inches); by default set from the image size.
     img_id : str, optional
         image ID used to name the plot file; required when `dets` is empty
         (defaults to the img_id of the detections)
@@ -193,8 +191,8 @@ def plot_detections(
         height=lambda x: x.ymax - x.ymin,
     )
 
-    # sort output by xmin to plot detection counters in left-to-right order
-    dets.sort_values(by=["xmin"], inplace=True, ignore_index=True)
+    # left to right by box centre - the order of detection_nr (circulus_nr in circuli.csv)
+    dets.sort_values(by=["xcentre"], inplace=True, ignore_index=True, kind="stable")
 
     # Option to automatically set size of figure plot based on size of original image
     if fig_w is None or fig_h is None:
@@ -244,7 +242,7 @@ def plot_detections(
             ax0.text(
                 det_centre[0],
                 det_centre[1] - 2,
-                index + 1,
+                int(row["detection_nr"]) if "detection_nr" in row and pd.notna(row["detection_nr"]) else index + 1,
                 fontsize="small",
                 c="red",
                 ha="center",
@@ -358,12 +356,8 @@ def write_detections_per_img(x, det_subdir):
     # construct filepath as txt file
     det_filepath = os.path.join(det_subdir, x.img_id.iloc[0] + ".txt")
 
-    # exclude image ID column
-    # x.drop("img_id", axis = 1, inplace = True)
-    out = x.drop("img_id", axis=1)
-
-    # write out
-    # x.to_csv(det_filepath, header=None, index=None, sep=' ', mode='w')
+    # without the image ID column; an image without detections gets an empty file
+    out = x.dropna(subset=["score"]).drop("img_id", axis=1)
     out.to_csv(det_filepath, header=False, index=False, sep=" ", mode="w")
 
     return 0
@@ -457,7 +451,7 @@ def detect(
     predict = tf.function(lambda x: yolo(x, training=False))
 
     # --- load object classes
-    class_names = [c.strip() for c in open(classes_file).readlines()]
+    class_names = Path(classes_file).read_text(encoding="utf-8").split()
     logger.info("classes loaded")
 
     # --- get image filepaths

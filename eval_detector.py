@@ -24,7 +24,7 @@ uv run python eval_detector.py \
     --img_dir "./data/eval_example/imgs/" \
     --anns_dir "./data/eval_example/anns/" \
     --dets_csv "./data/eval_example/detections.csv" \
-    --iou_threshould 0.5 \
+    --iou_threshold 0.5 \
     --eval_name "example" \
     --plot_dets_vs_anns True \
     --sep_plots True
@@ -51,7 +51,6 @@ from sscd_libs.helpers import (
     boolean_string,
     clean_output_dir,
     unpack_for_string,
-    query_yes_no
     )
 from sscd_libs.outputs import code_version, environment, new_evaluation, write_info
 
@@ -61,6 +60,7 @@ from sscd_libs.detection import (
     plot_detections
     )
 from sscd_libs.evaluation import evaluate
+from sscd_libs.manual_focus import MANUAL
 
 
 
@@ -76,7 +76,6 @@ def FileNotFound_logAndOut(msg):
     logger.error(msg)
     logging.shutdown()
     raise FileNotFoundError(msg)
-    #raise 
 
 
     
@@ -93,7 +92,7 @@ def main():
         "--img_dir",
         required=True,
         type=str,
-        help="Directory path containing the images used for the evaluation. Expects JPEG images"
+        help="Directory path containing the images used for the evaluation. Expects JPEG images (.jpg/.jpeg)"
     )
     args_parser.add_argument(
         "--anns_dir",
@@ -110,11 +109,19 @@ def main():
         "produced under the sscd.py module"
     )
     args_parser.add_argument(
-        "--iou_threshould",
+        "--iou_threshold", "--iou_threshould",   # the second: the original (misspelled) name
+        dest="iou_threshold",
         required=False,
         type=float,
         default = 0.5,
         help="IOU threshold for evaluation, determining if a detection is TP or FP"
+    )
+    args_parser.add_argument(
+        "--missing_anns",
+        choices=["stop", "empty"],
+        default="stop",
+        help="images without an annotation file: 'stop' (default) or 'empty' - evaluate them as "
+        "images in which no object was labelled"
     )
     args_parser.add_argument(
         "--output_root",
@@ -159,9 +166,8 @@ def main():
     )
 
         
-    args = vars(args_parser.parse_args())   
-    
-    #breakpoint()
+    args = vars(args_parser.parse_args())
+
     # --- Start runtime timer
     run_start = time()
         
@@ -200,7 +206,8 @@ def main():
         "status": "running",
         "started": datetime.now().isoformat(timespec="seconds"),
         "inputs": {k: str(Path(args[k]).resolve()) for k in ("img_dir", "anns_dir", "dets_csv")},
-        "parameters": {k: args[k] for k in ("iou_threshould", "plot_dets_vs_anns", "sep_plots", "get_details")},
+        "parameters": {k: args[k] for k in ("iou_threshold", "missing_anns", "plot_dets_vs_anns", "sep_plots",
+                                            "get_details")},
         "code": code_version(),
         "environment": environment(),
     }
@@ -216,15 +223,15 @@ def main():
         
     # images
     
-    img_filepaths = glob.glob(os.path.join(glob.escape(args["img_dir"]), "*.jpg"))
+    img_filepaths = sorted(str(p) for p in Path(args["img_dir"]).iterdir()
+                           if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg"))
     if len(img_filepaths) == 0:
         FileNotFound_logAndOut("No JPG image files found in directory: {}".format(args["img_dir"]))
         
     img_ids = [Path(name).stem for name in img_filepaths]
         
     
-    # annotations   
-    # TODO: Handle case where already in txt format
+    # annotations: Pascal VOC xml, or the evaluator's txt format
     ann_filepaths = glob.glob(os.path.join(glob.escape(args["anns_dir"]), "*.xml"))
     ann_format = "xml"
     if len(ann_filepaths) == 0:
@@ -236,12 +243,22 @@ def main():
     ann_ids =[Path(name).stem for name in ann_filepaths]
     
     
-    # detections
-    try:
-        # img_id as str: numeric file names must keep e.g. leading zeros
-        dets = pd.read_csv(args["dets_csv"], dtype={"img_id": str, "transect_id": str, "scale_id": str})
-    except FileNotFoundError:
-        FileNotFound_logAndOut("No such file or directory: {}".format(args["dets_csv"]))
+    # detections (img_id as str: numeric file names must keep e.g. leading zeros)
+    dets = pd.read_csv(args["dets_csv"], dtype={"img_id": str, "transect_id": str, "scale_id": str,
+                                                "focus_method": str})
+    if not {"img_id", "transect_id", "scale_id"} & set(dets.columns):
+        raise ValueError(f"{args['dets_csv']}: expected an img_id, transect_id or scale_id column - use a run's "
+                         "results/circuli.csv or results/focus.csv, or a CSV with img_id, class_name, score, "
+                         "xmin, ymin, xmax, ymax")
+    # only the detector's own detections: foci set by hand (manual_focus.py) are not
+    # detections - those scales count as having none
+    if "focus_method" in dets:
+        manual = dets["focus_method"] == MANUAL
+        if manual.any():
+            logger.info("Leaving out %d focus/foci set by hand (focus_method = manual): evaluated as scales "
+                        "without a detection", manual.sum())
+        dets = dets[~manual]
+    dets = dets.dropna(subset=["score"])
     # A run's results/circuli.csv (or focus.csv) names the image column differently,
     # and only lists images WITH detections: find which images the run processed,
     # so images without detections count as zero detections rather than as missing.
@@ -303,22 +320,17 @@ def main():
             )
         
     
-    # Prompt user with decision over missing annotation files, raising error if 
-    # incongruence is unintentional, or carrying on otherwise
-    if len(ann_id_missing) > 0:        
-        ann_missing = [x + ".xml" for x in ann_id_missing]        
-        logger.warning(
-            "Missing the following annotation file(s):"
-            f"\n\n\t{unpack_for_string(ann_missing)}"
-            "\n\n\tDo you wish to continue with the evaluation? If yes, "
-            "assumes no target object was found in the associated images during the "
-            "labelling process."
-            "\n\tAlternatively, either label the associated images or exclude "
-            "them from evaluation.\n"
-            )
-        
-        if query_yes_no("Continue with evaluation?") == 0:
-            FileNotFound_logAndOut("Ending prematurely due to missing annotation file")
+    # Images without an annotation file: stop (the default), or evaluate them as images
+    # in which no object was labelled (--missing_anns empty)
+    if len(ann_id_missing) > 0:
+        ann_missing = unpack_for_string(x + "." + ann_format for x in ann_id_missing)
+        if args["missing_anns"] == "stop":
+            FileNotFound_logAndOut(
+                f"Missing the following annotation file(s):\n\n\t{ann_missing}\n\n\tLabel these images, "
+                "remove them from --img_dir, or use --missing_anns empty to evaluate them as images in "
+                "which no object was labelled")
+        logger.warning("No annotation file for the following image(s) - evaluated as images in which no "
+                       "object was labelled (--missing_anns empty):\n\n\t%s\n", ann_missing)
 
                
     
@@ -413,20 +425,18 @@ def main():
     # --               Perform evaluation                -- #
     # ----------------------------------------------------- #  
     
-    logger.info("Performing evaluation and computing metrics\n") 
-    
-    #breakpoint()
+    logger.info("Performing evaluation and computing metrics\n")
+
     evaluate(
         gtFolder = anns_temp_dir, 
         detFolder = dets_temp_dir,
         savePath = str(paths.results),
-        iouThreshold = args["iou_threshould"],
+        iouThreshold = args["iou_threshold"],
         gtFormat = "xyrb",
         detFormat ="xyrb",
         gtCoordinates = "abs",
         detCoordinates = "abs",
         showPlot=False,  # the PR curve is saved to results/
-        #imgSize = (3904,64),
         get_details = args["get_details"]
         )
 
@@ -444,7 +454,6 @@ def main():
                 "\n\n---------------------------------------------------------"
                 f"\nRuntime duration: {run_duration} mins"
                 f"\nImages processed: {num_images}"
-               # f"\nAnnotations considered: {num_anns}"
                 f"\nDetections evaluated: {num_dets}"
                 "\n---------------------------------------------------------")   
         

@@ -21,7 +21,6 @@ Also, some corrections required to finish the run in the original working direct
 
 import glob
 import os
-import sys
 from pathlib import Path
 import logging
 
@@ -40,58 +39,9 @@ from obj_det_metrics.lib.Evaluator import Evaluator
 logger = logging.getLogger(__name__)
 
 
-# ------------------------------------------------------------------------------
-# Validate formats
-def ValidateFormats(argFormat, argName, errors):
-    if argFormat == 'xywh':
-        return BBFormat.XYWH
-    elif argFormat == 'xyrb':
-        return BBFormat.XYX2Y2
-    elif argFormat is None:
-        return BBFormat.XYWH  # default when nothing is passed
-    else:
-        errors.append(
-            'argument %s: invalid value. It must be either \'xywh\' or \'xyrb\'' % argName)
-
-# ------------------------------------------------------------------------------
-# Validate mandatory args
-def ValidateMandatoryArgs(arg, argName, errors):
-    if arg is None:
-        errors.append('argument %s: required argument' % argName)
-    else:
-        return True
-
-# ------------------------------------------------------------------------------
-def ValidateImageSize(arg, argName, argInformed, errors):
-    errorMsg = 'argument %s: required argument if %s is relative' % (argName, argInformed)
-    ret = None
-    if arg is None:
-        errors.append(errorMsg)
-    else:
-        arg = arg.replace('(', '').replace(')', '')
-        args = arg.split(',')
-        if len(args) != 2:
-            errors.append(
-                '%s. It must be in the format \'width,height\' (e.g. \'600,400\')' % errorMsg)
-        else:
-            if not args[0].isdigit() or not args[1].isdigit():
-                errors.append(
-                    '%s. It must be in INTEGER the format \'width,height\' (e.g. \'600,400\')' %
-                    errorMsg)
-            else:
-                ret = (int(args[0]), int(args[1]))
-    return ret
-
-# ------------------------------------------------------------------------------
-# Validate coordinate types
-def ValidateCoordinatesTypes(arg, argName, errors):
-    if arg == 'abs':
-        return CoordinatesType.Absolute
-    elif arg == 'rel':
-        return CoordinatesType.Relative
-    elif arg is None:
-        return CoordinatesType.Absolute  # default when nothing is passed
-    errors.append('argument %s: invalid value. It must be either \'rel\' or \'abs\'' % argName)
+# box formats and coordinate types accepted by evaluate()
+BB_FORMATS = {"xywh": BBFormat.XYWH, "xyrb": BBFormat.XYX2Y2}
+COORDINATE_TYPES = {"abs": CoordinatesType.Absolute, "rel": CoordinatesType.Relative}
 
 
 # ------------------------------------------------------------------------------
@@ -118,10 +68,8 @@ def getBoundingBoxes(directory,
     # x, y represents the most top-left coordinates of the bounding box
     # x2, y2 represents the most bottom-right coordinates of the bounding box
     for f in files:
-        #reakpoint()
-        #nameOfImage = f.replace(".txt", "")
         nameOfImage = Path(f).stem
-        fh1 = open(f, "r")
+        fh1 = open(f, "r", encoding="utf-8")
         for line in fh1:
             line = line.replace("\n", "")
             if line.replace(' ', '') == '':
@@ -178,13 +126,12 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
              imgSize = (0,0), showPlot = True, get_details = False):
 
     """
-    Main function for evaluating of object detection model performance. Basically rewriting 
-    code in pascalvoc.py so that it can be ported as the sscd's evaluation tool
-    
-    
+    Evaluate detections against ground truth (Pascal VOC metrics, plus F1 and mean
+    centre error); based on pascalvoc.py of Object-Detection-Metrics.
+
     Parameters
     ----------
-    detFolder : str
+    gtFolder : str
         folder containing your ground truth bounding boxes
     detFolder : str
         folder containing your detected bounding boxes.
@@ -206,44 +153,23 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
     detCoordinates : str, optional
         reference of the ground truth bounding box coordinates: '
         'absolute values (\'abs\') or relative to its image size (\'rel\'). The default is 'abs'.
-    imgSize : TYPE, optional
-        image size. Required if -gtcoords or -detcoords are \'rel\'. The default is None.
+    imgSize : tuple, optional
+        (width, height) of the images; required if gtCoordinates or detCoordinates is 'rel'.
     showPlot : boolean, optional
         no plot is shown during execution. The default is True.
     get_details: boolean, optional
         If True, returns detailed evaluation data on detections and ground truths 
         (e.g iou per detection, detected gts).
 
-    Returns
-    -------
-    int
-        DESCRIPTION.
-
+    Writes evaluation_results.txt, results_by_image.csv and the precision-recall
+    curve(s) to savePath (with get_details also det_details.csv and gt_details.csv).
     """
-   
-    # Arguments validation
-    errors = []
-    
-    # Validate formats
-    gtFormat = ValidateFormats(gtFormat, '-gtformat', errors)
-    detFormat = ValidateFormats(detFormat, '-detformat', errors)
-   
-    # Coordinates types
-    gtCoordType = ValidateCoordinatesTypes(gtCoordinates, '-gtCoordinates', errors)
-    detCoordType = ValidateCoordinatesTypes(detCoordinates, '-detCoordinates', errors)
-        
-    if gtCoordType == CoordinatesType.Relative:  # Image size is required
-        imgSize = ValidateImageSize(imgSize, '-imgsize', '-gtCoordinates', errors)
-    if detCoordType == CoordinatesType.Relative:  # Image size is required
-        imgSize = ValidateImageSize(imgSize, '-imgsize', '-detCoordinates', errors)
-        
-    # If error, show error messages
-    if len(errors) != 0:
-        print('Object Detection Metrics: error(s): ')
-        [print(e) for e in errors]
-        sys.exit()
-        
-    
+    gtFormat, detFormat = BB_FORMATS[gtFormat], BB_FORMATS[detFormat]
+    gtCoordType, detCoordType = COORDINATE_TYPES[gtCoordinates], COORDINATE_TYPES[detCoordinates]
+    if CoordinatesType.Relative in (gtCoordType, detCoordType) and not all(imgSize):
+        raise ValueError("imgSize (width, height) is required for relative coordinates")
+
+
     # Get groundtruth boxes
     allBoundingBoxes, allClasses = getBoundingBoxes(
         gtFolder, True, gtFormat, gtCoordType, imgSize=imgSize)
@@ -266,8 +192,7 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
     evaluator = Evaluator()
     acc_AP = 0
     validClasses = 0
-    
-    #breakpoint()
+
     # Plot Precision x Recall curve
     detections, res_by_image, dets_details, gts_details = evaluator.PlotPrecisionRecallCurve(
         allBoundingBoxes,  # Object containing all bounding boxes (ground truths and detections)
@@ -281,14 +206,13 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
     
     loggerText = ["Evaluation results:\n\n"]
     
-    f = open(os.path.join(savePath, 'evaluation_results.txt'), 'w')
+    f = open(os.path.join(savePath, 'evaluation_results.txt'), 'w', encoding="utf-8")  # noqa: SIM115
     f.write('Object Detection Metrics\n')
     f.write('Average Precision (AP), Mean Center Error (MEC), Precision and Recall per class:')
     
     # each detection is a class
     for metricsPerClass in detections:
-    
-        #breakpoint()
+
         # Get metric values per each class
         cl = metricsPerClass['class']
         ap = metricsPerClass['AP']
@@ -307,12 +231,6 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
             prec = ['%.2f' % p for p in precision]
             rec = ['%.2f' % r for r in recall]
             ap_str = "{0:.2f}%".format(ap * 100)
-            
-            # ap_str = "{0:.4f}%".format(ap * 100)
-            # print('TP=%s; FP=%s; FN=%s (%s)' % (total_TP,total_FP, total_FN, cl))
-            # print('AP: %s (%s)' % (ap_str, cl))
-            # print('MCE: %s (%s)' % (MCE, cl))
-            # print('F1: %s (%s)' % (F1, cl))
             f.write('\n\nClass: %s' % cl)
             f.write('\nAP: %s' % ap_str)
             f.write('\nMCE: %s' % MCE)
@@ -330,12 +248,9 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
         mAP_str = "{0:.2f}%".format(mAP * 100)
     else:
         mAP_str = "n/a (no annotated objects)"
-    # print('mAP: %s' % mAP_str)
     f.write('\n\n\nmAP: %s' % mAP_str)
+    f.close()
     loggerText.append('\t......................\n\tmAP: %s\n' % mAP_str)
-    
-    
-    #breakpoint()
     logger.info("".join(loggerText))
     
     # write-out results by image
@@ -344,5 +259,3 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
     if get_details:
         dets_details.to_csv(os.path.join(savePath, 'det_details.csv'), index=None)
         gts_details.to_csv(os.path.join(savePath, 'gt_details.csv'), index=None)
-    
-    return 0 #res_by_image

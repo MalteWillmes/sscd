@@ -37,7 +37,7 @@ TEXTURE_SIGMA = 0.012     # smoothing of the texture energy, fraction of WORK_SI
 CLOSE = 0.02              # closing/opening of the scale region, fraction of WORK_SIZE
 OPEN_ATTACH = 0.06        # opening that cuts off thin attachments, fraction of WORK_SIZE
 SOLIDITY_MIN = 0.90       # below: "irregular outline" (VI scales: 0.90-0.99; notched Tummel 60300: 0.87)
-EDGE_MARGIN = 2           # px; an outline this close to the image border touches it
+EDGE_MARGIN = 2           # px (plus one traced pixel); an outline this close to the border touches it
 
 
 def _kernel(fraction):
@@ -69,6 +69,7 @@ def find_outline(rgb, focus=None):
     h, w = rgb.shape[:2]
     f = WORK_SIZE / max(h, w)
     small = cv2.resize(rgb, (max(round(w * f), 1), max(round(h * f), 1)), interpolation=cv2.INTER_AREA)
+    fx, fy = small.shape[1] / w, small.shape[0] / h   # exact per axis (sizes are rounded)
     gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY).astype(np.float32)
 
     # 1. texture
@@ -97,7 +98,7 @@ def find_outline(rgb, focus=None):
     # 3. the scale region, cleaned
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _kernel(CLOSE), iterations=2)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _kernel(CLOSE))
-    seed = None if focus is None else (float(focus[0]) * f, float(focus[1]) * f)
+    seed = None if focus is None else (float(focus[0]) * fx, float(focus[1]) * fy)
     region, _ = _region(mask, seed)
     if region is None:
         return None
@@ -125,7 +126,7 @@ def find_outline(rgb, focus=None):
         return None
     contour = cv2.approxPolyDP(contour, 0.7, True)   # removes the pixel staircase
     # pixel centres: work pixel i covers image pixels [i/f, (i+1)/f)
-    return (contour.reshape(-1, 2).astype(np.float64) + 0.5) / f
+    return (contour.reshape(-1, 2).astype(np.float64) + 0.5) / (fx, fy)
 
 
 # ------------------------------------------------------------------------------
@@ -182,8 +183,10 @@ def measure(points, image_size, focus=None, angles=()):
                   solidity=round(area / hull_area, 3) if hull_area else None)
     flags = []
     w, h = image_size
-    if (points[:, 0].min() <= EDGE_MARGIN or points[:, 1].min() <= EDGE_MARGIN
-            or points[:, 0].max() >= w - EDGE_MARGIN or points[:, 1].max() >= h - EDGE_MARGIN):
+    # the outline is traced at WORK_SIZE, so its points lie up to one work pixel from the border
+    margin = EDGE_MARGIN + max(w, h) / WORK_SIZE
+    if (points[:, 0].min() <= margin or points[:, 1].min() <= margin
+            or points[:, 0].max() >= w - margin or points[:, 1].max() >= h - margin):
         flags.append("touches the image border")
     if result["solidity"] is not None and result["solidity"] < SOLIDITY_MIN:
         flags.append("irregular outline")

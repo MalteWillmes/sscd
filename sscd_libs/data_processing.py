@@ -41,18 +41,23 @@ def to_8bit_rgb(im):
     """
     Convert a PIL image of any common mode to 8-bit RGB, the input the detectors
     were trained on. 16-bit (and other high bit-depth) greyscale is scaled down
-    to 8 bits rather than clipped; alpha channels are dropped.
+    to 8 bits rather than clipped - by the bit depth the data use (10, 12, 14 or
+    16 bit), as cameras often store 12-bit data in 16-bit files; alpha channels
+    are dropped.
     """
     if im.mode in ("I;16", "I;16B", "I;16L", "I;16N", "I", "F"):
-        pixels = np.asarray(im, dtype=np.float64)
-        # 16-bit images use the full 0-65535 range; beyond that, stretch to the data range
-        if pixels.max() <= 255:
+        pixels = np.nan_to_num(np.asarray(im, dtype=np.float64))
+        hi = pixels.max()
+        if hi <= 255 and pixels.min() >= 0:
             scaled = pixels
-        elif pixels.max() <= 65535 and pixels.min() >= 0:
-            scaled = pixels / 257
+        elif hi <= 65535 and pixels.min() >= 0:
+            # scale by the bit depth the data use: many cameras store 10-14-bit data
+            # in 16-bit files, which divided by 257 would come out nearly black
+            bits = next(b for b in (10, 12, 14, 16) if hi < 2 ** b)
+            scaled = pixels * (255 / (2 ** bits - 1))
         else:
-            lo, hi = pixels.min(), pixels.max()
-            scaled = (pixels - lo) / (hi - lo) * 255
+            lo = pixels.min()
+            scaled = (pixels - lo) / (hi - lo) * 255 if hi > lo else np.zeros_like(pixels)
         im = Image.fromarray(np.clip(np.round(scaled), 0, 255).astype(np.uint8), mode="L")
     return im if im.mode == "RGB" else im.convert("RGB")
 
@@ -92,6 +97,7 @@ def list_input_images(input_imgs_dir):
     img_input_fpaths = sorted(
         str(p) for p in Path(input_imgs_dir).iterdir()
         if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+        and not p.name.startswith("._")   # macOS metadata files on shared/USB drives
         )
     if len(img_input_fpaths) == 0:
         raise FileNotFoundError(f"No images of type {', '.join(IMAGE_EXTENSIONS)} found in {input_imgs_dir}")
@@ -141,50 +147,42 @@ def find_duplicate_images(img_filepaths):
 
 # ------------------------------------------------------------------------------
 def images_tiff_to_jpeg(input_imgs_dir, output_imgs_dir, progress=None):
-    
     """
-    Wrapper to convert tiff images located within the directory into jpeg format.
-    
-    Args
-    -----
-    input_imgs_dir : str
-        path to directory where image files are located. Input formats accepted: 
-            TIFF/TIF and JPG/JPEG (any case). All are re-encoded as 8-bit RGB jpegs
-            in the output directory
-    output_imgs_dir : str
-        path directory where jpeg image files should be written
-    progress : callable, optional
-        called as progress(done, total) after each converted image
-        
-        
-    Returns
-    -------
-    0 to indicate successful completion
-    
-    """
+    Convert the scale images of a directory (.tif/.tiff/.jpg/.jpeg, any case) to
+    8-bit RGB jpegs in `output_imgs_dir`. Images that cannot be read (e.g. a
+    truncated file) are skipped with a warning instead of stopping the run.
 
+    progress : optional callable(done, total), called after each image
+
+    Returns the input paths of the images that could not be converted.
+    """
     img_input_fpaths = list_input_images(input_imgs_dir)
-        
-    # --- generate output filepaths for converted images
-    img_output_fpaths = [os.path.join(output_imgs_dir, Path(name).stem + '.jpg') 
+    img_output_fpaths = [os.path.join(output_imgs_dir, Path(name).stem + '.jpg')
                          for name in img_input_fpaths]
-    
+
+    def convert(src, dst):
+        try:
+            tiff_to_jpg(src, dst)
+            return None
+        except (OSError, ValueError, SyntaxError) as err:  # what Pillow raises for unreadable images
+            logger.debug("Cannot read %s: %s", src, err)
+            Path(dst).unlink(missing_ok=True)
+            return src
+
     # convert images in parallel with a few threads (Pillow releases the GIL
     # while decoding/encoding). A process pool re-imports sscd.py - and with it
     # TensorFlow - in every worker on Windows, multiplying memory use.
     max_workers = min(4, os.cpu_count() or 1)
+    failed = []
+    logger.info("Converting %d images to jpeg format", len(img_input_fpaths))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-        
-        logger.info("Converting %d images to jpeg format", len(img_input_fpaths))
-        
-        # use the executor to map the converting function to the iterable of input paths
-        converted = executor.map(tiff_to_jpg, img_input_fpaths, img_output_fpaths)
-        for i, _ in enumerate(tqdm(converted, total=len(img_input_fpaths), ascii=True, ncols=120), 1):
+        converted = executor.map(convert, img_input_fpaths, img_output_fpaths)
+        for i, bad in enumerate(tqdm(converted, total=len(img_input_fpaths), ascii=True, ncols=120), 1):
+            if bad:
+                failed.append(bad)
             if progress:
                 progress(i, len(img_input_fpaths))
-        
-    #return 0
-
+    return failed
 
 
 # ------------------------------------------------------------------------------
@@ -239,114 +237,58 @@ def get_transect_base_coords(focus_centre, transect_rad, transect_width):
 
 # ------------------------------------------------------------------------------
 def line_x_rectangle(a, b, x_min, y_min, x_max, y_max):
-    
     """
-    Find the intersection points between a continuos line and the edges of a rectangle 
-    Based on line Clipping following Liang-Barsky Algorithm (source: https://twinee.fr/2020-03-24-Liang-Barsky/)
-    
-    Args
-    ----
-        a: float
-            slope of the line
-        b: float
-            y-intersept of the line
-        x_min, y_min, x_max, y_max : float
-            rectangle edges
-    
-    Returns
-    -------
-        Nested tuple ((x1,y1), (x2,y2)), coordinates of the two intercection points 
-        between the line and the rectangle
-    
-    """
-    
-    # breakpoint()
+    The two points where the line y = a*x + b crosses the edges of a rectangle it
+    passes through, sorted from left to right: ((x1, y1), (x2, y2)).
 
-    # Intersections of f(x) = ax + b with the rectangle. (x, y, axis)
-    p1, p2 = (x_min, a * x_min + b, 'x'), (x_max, a * x_max + b, 'x'), 
-    p3, p4 = ((y_min - b) / a, y_min, 'y'), ((y_max - b) / a, y_max, 'y')
-    # Python sorts them using the first key
+    The line must cross the rectangle - always the case for a transect, whose focus
+    lies inside the image. (If it passes exactly through two opposite corners, the
+    duplicated corner points sort next to each other and the result is still right.)
+    """
+    # intersections with the lines x = x_min, x = x_max, y = y_min, y = y_max; the two
+    # in the middle (sorted by x) are those on the rectangle's border
+    p1, p2 = (x_min, a * x_min + b), (x_max, a * x_max + b)
+    p3, p4 = ((y_min - b) / a, y_min), ((y_max - b) / a, y_max)
     p1, p2, p3, p4 = sorted([p1, p2, p3, p4])
-    
-    # # Check if there is an intersection, returns the points otherwise
-    # if p1[2] == p2[2]:
-    #     return None
-    # return p2[:2], p3[:2]
-    #
-    # BC: Commented out above chunk as I'n not sure if it's correct... 
-    # If the line sits above or below the rectangle, p1[2] != p2[2] and so the 
-    # condition doesn't hold.
-    # Actually, the condition is excluding the special case when the line crosses
-    # exactly the opposite corners of the rectangle. In that case p1 == p2 and 
-    # p3 == p4, so returning p2 and p3 should give the desired output
-    # Warning: only returning p2 and p3 doesn't account for the no intersection case,
-    # but on the context of transects in scales, where the focus is always inside
-    # the image, there is always an intersection
-    
-    return p2[:2], p3[:2]
+    return p2, p3
 
 
 # ------------------------------------------------------------------------------
 def get_transect_length(focus_centre, transect_rad, im_width, im_height):
-    
     """
-    Determine the length of the transect based on focus location and angle
-    
-    Args
-    ----
-        focus_centre: tuple
-            (x,y) coordinates of the focus
-        transect_rad: float
-            Angle of the transect relative to image's horizontal line, in radians
-        im_width: int
-            Image width, in pixels
-        im_height: int
-            Image height, in pixels
-    
-    Returns
-    -------
-        Integer, the length of the transect, in pixels
-    
+    Length (pixels) of the transect from the focus centre to the image border, along
+    `transect_rad` (counter-clockwise from the image's x axis, any value).
+
+    This is the original SSCD calculation, kept unchanged so transects - and with them
+    the detections - stay identical to earlier versions: a change in the 12th decimal
+    can change the cropped transect image by a pixel row.
     """
-   
-    trans_slope = math.tan(2*math.pi - transect_rad) 
+    transect_rad = transect_rad % (2 * math.pi)   # e.g. -90 degrees -> 270
+    trans_slope = math.tan(2*math.pi - transect_rad)
     trans_yint = (focus_centre[1] - trans_slope*focus_centre[0])
-    
-    # Getting the points of intersection between the transect line and the image limits
-    # Using the Liang-Barsky Algorithm, with transect is interpreted as a linear function.
-    # Thus, we get 2 intersection points on opposite sides of the image - sorted from left to right
+
+    # the two points where the transect's line crosses the image border, left to right
     if trans_slope == 0:
         trans_x_img = ((0,trans_yint), (im_width,trans_yint))
     else:
         trans_x_img = line_x_rectangle(
-        a = trans_slope, 
-        b = trans_yint, 
-        x_min = 0, 
+        a = trans_slope,
+        b = trans_yint,
+        x_min = 0,
         y_min = 0,
-        x_max = im_width, 
+        x_max = im_width,
         y_max = im_height
         )
-    
-    #breakpoint()
-    
-    # select which intersection to use 
-    # 1st intersection if transect in 2nd or 3rd quadrants, 
-    # 2nd intersection otherwise
+
+    # the left one if the transect points left (2nd or 3rd quadrant), else the right one
     if 1/2*math.pi <= transect_rad < 3/2*math.pi:
         trans_int = trans_x_img[0]
-        #trans_int = (trans_int[0], trans_int[1] + im_height)
     else:
         trans_int = trans_x_img[1]
-        #trans_int = (trans_int[0], trans_int[1] - im_height)
-    
-    # compute transect length using pythagoras theorem
-    trans_adj_lt = focus_centre[0] - trans_int[0]    
-    trans_opp_lt = focus_centre[1] - trans_int[1]
-    trans_lt = math.sqrt(trans_adj_lt**2 + trans_opp_lt**2)     
-        
-    return trans_lt
-    
 
+    trans_adj_lt = focus_centre[0] - trans_int[0]
+    trans_opp_lt = focus_centre[1] - trans_int[1]
+    return math.sqrt(trans_adj_lt**2 + trans_opp_lt**2)
 
 
 # ------------------------------------------------------------------------------
@@ -451,23 +393,11 @@ def get_transects(focus_bbox, transect_degrees, img_filepath, output_dir):
 # ------------------------------------------------------------------------------
 def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
     """
-    Convert object bounding boxes annotation files in Pascal VOC format to text 
-    files formatted in accordance with evaluator requirements
-
-    TODO
-    Parameters
-    ----------
-    ann_filepath : TYPE
-        DESCRIPTION.
-    out_dir : TYPE
-        DESCRIPTION.
-
-    Returns
-    -------
-    0 indicating successful completion
-
+    Convert the Pascal VOC annotation file <ann_dir>/<ann_id>.xml to the evaluator's
+    text format, <out_dir>/<ann_id>.txt: one "label xmin ymin xmax ymax" line per box,
+    sorted from left to right (an empty file if the image has no boxes).
     """
-    
+
     ann_filepath = os.path.join(ann_dir, ann_id + ".xml")
     
     # list of bounding box annotations to eventually write to txt
@@ -496,67 +426,9 @@ def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
         
         bboxes.append(box)
         
-    # pandas offers a convenient way to save dicT to txt files
-    bboxes_df = pd.DataFrame(bboxes)
+    bboxes_df = pd.DataFrame(bboxes, columns=["label", "xmin", "ymin", "xmax", "ymax"])
     # sort annotation boxes by xmin (i.e. from left to right)
     bboxes_df.sort_values(by=['xmin'], inplace = True, ignore_index=True)
     
     txt_filepath = os.path.join(out_dir, ann_id + ".txt")
     bboxes_df.to_csv(txt_filepath, header = False, sep = ' ', index=False)
-    
-    return 0
-
-
-
-
-# ---------------------------------------------------------------------------------
-def generate_label_map(labels_df: pd.DataFrame, output_dir, dict_filename, names_filename):
-    """
-    Generate a label map file of the classes of interest - i.e defines a mapping from string label names to 
-    integer class IDs. Function writes out label maps in two different formats
-            - as a dictionary encoded in a text file (.txt)
-            - as a NAMES file (.names), simply comprising one label name per line
-    
-    BC: Stolen and hacked from https://github.com/monocongo/cvdata/blob/master/src/cvdata/convert.py
-
-    Parameters
-    ----------
-    labels_df : pd.DataFrame
-        DataFrame comprising label names, one per row.
-    output_dir : str
-        output directory to which files will be written to
-    dict_filename : str
-        name of file to comprise the dict-style label map.
-    names_filename : str
-        name of file to comprise the NAMES-style label names.
-
-    Returns
-    -------
-    None.
-
-    """
-  
-    # make the directory where the files will saved to, in case it doesn't yet exist
-    os.makedirs(output_dir, exist_ok=True)
-
-    # dictionary of labels to indices that we'll populate and write out
-    label_indices = {}
-    
-    label_index = 1
-    for label in labels_df["class"].unique():
-        label_indices[label] = label_index
-        label_index += 1
-                
-    # write out dictionary
-    with open(os.path.join(output_dir, dict_filename), 'w') as f:
-        print(label_indices, file=f)
-        
-    # write out as NAMES  file
-    with open(os.path.join(output_dir, names_filename), 'w') as f:
-        f.writelines(labels_df["class"].unique())
-        
-# ---------------------------------------------------------------------------------
-
-
-
-

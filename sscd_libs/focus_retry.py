@@ -13,15 +13,12 @@ Each pass keeps only the single most confident box per scale (as the normal pass
 are flagged (focus_method) so they can be checked or excluded.
 """
 
-import logging
 import shutil
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from PIL import Image
-
-logger = logging.getLogger(__name__)
 
 # height / width of the images the focus detector was trained on
 TRAINING_ASPECT = 2748 / 3840

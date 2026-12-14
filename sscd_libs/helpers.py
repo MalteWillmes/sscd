@@ -8,14 +8,18 @@ Module for miscellaneous utility functions
 @author: Bruno Caneco
 """
 
-import shutil
+import argparse
+import logging
 import os
+import shutil
 from pathlib import Path
 
 import requests
 from tqdm import tqdm
 
 REPO_DIR = Path(__file__).resolve().parent.parent
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -33,10 +37,11 @@ def _strtobool(val):
 
 # ------------------------------------------------------------------------------
 def boolean_string(s):
-    """dealing with args_parser issues when taking boolean variables as inputs"""
-    if s not in {"False", "True"}:
-        raise ValueError("Not a valid boolean string")
-    return s == "True"
+    """Command-line boolean: True/False (also true/false, yes/no, 1/0)."""
+    try:
+        return _strtobool(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected True or False, got {s!r}") from None
 
 
 # ------------------------------------------------------------------------------
@@ -45,7 +50,7 @@ def clean_output_dir(dir_path):
         try:
             shutil.rmtree(dir_path)
         except OSError as e:
-            print("Error: %s : %s" % (dir_path, e.strerror))
+            logger.warning("Could not delete %s: %s", dir_path, e.strerror)
 
 
 # ------------------------------------------------------------------------------
@@ -54,31 +59,6 @@ def unpack_for_string(s, sep="\n\t"):
     Little utility function to unpack list elements for use in logging messages
     """
     return sep.join(str(x) for x in s)
-
-
-# ------------------------------------------------------------------------------
-def query_yes_no(question, default="no"):
-    """
-    hacked from https://gist.github.com/garrettdreyfus/8153571
-    """
-    if default is None:
-        prompt = " [y/n] "
-    elif default == "yes":
-        prompt = " [Y/n] "
-    elif default == "no":
-        prompt = " [y/N] "
-    else:
-        raise ValueError(f"Unknown setting '{default}' for default.")
-
-    while True:
-        try:
-            resp = input(question + prompt).strip().lower()
-            if default is not None and resp == "":
-                return default == "yes"
-            else:
-                return _strtobool(resp)
-        except ValueError:
-            print("Please respond with 'yes' or 'no' (or 'y' or 'n').\n")
 
 
 # ------------------------------------------------------------------------------

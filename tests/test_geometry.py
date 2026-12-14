@@ -1,5 +1,7 @@
 """Mapping transect-image coordinates back onto the scale image."""
 
+import math
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -49,3 +51,12 @@ def test_transect_starts_at_focus_centre():
         geom = transect_geometry(FOCUS, angle)
         x, y = transect_to_image(geom, 100.0, geom.width / 2)  # 100 px out, on the centre line
         assert np.hypot(x - cx, y - cy) == pytest.approx(100.0)
+
+
+@pytest.mark.parametrize("angle, other", [(-90, 270), (-180, 180), (360, 0), (540, 180), (600, 240)])
+def test_angles_outside_0_359_give_the_same_transect(angle, other):
+    from sscd_libs.data_processing import get_transect_length
+
+    focus = (200.0, 300.0)
+    assert get_transect_length(focus, math.radians(angle), 1000, 800) == pytest.approx(
+        get_transect_length(focus, math.radians(other), 1000, 800))

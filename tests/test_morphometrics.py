@@ -77,3 +77,17 @@ def test_feret_and_radius_on_simple_polygons():
 def test_blank_image_has_no_outline():
     m = measure(find_outline(_rgb(np.full((H, W), 220.0))), (W, H), angles=(0,))
     assert not m["outline_found"] and m["outline_flags"] == "no outline found" and m["radius_0_px"] is None
+
+
+@pytest.mark.parametrize("size", [(3840, 2748), (3840, 2750), (6000, 4000)])
+def test_cut_off_scale_is_flagged_at_any_image_size(size):
+    # the outline is traced at a reduced size; the border check must allow for that
+    w, h = size
+    yy, xx = np.mgrid[0:h, 0:w]
+    gray = 230 - 40 * (((xx - w / 2) / w) ** 2 + ((yy - h / 2) / h) ** 2)
+    centre, r = (w // 2, h - w // 10), w // 5          # runs off the bottom
+    inside = (xx - centre[0]) ** 2 + (yy - centre[1]) ** 2 < r * r
+    rings = np.where((np.hypot(xx - centre[0], yy - centre[1]) % 14) < 3, 90, 0)
+    gray[inside] -= 25 + rings[inside]
+    m = measure(find_outline(_rgb(gray)), (w, h))
+    assert "touches the image border" in m["outline_flags"]

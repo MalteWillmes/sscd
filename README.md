@@ -255,8 +255,11 @@ Metrics code adapted from [Object-Detection-Metrics][4].
 
 ## Training
 
-The detectors are YOLOv3 models ([yolov3-tf2][7]); see [docs/sscd_setup_for_training.md][8]
-and the paper above. The training code has not yet been updated for TensorFlow 2.16+/Keras 3.
+The detectors are YOLOv3 models ([yolov3-tf2][7]) trained by Hanson et al. (2024). This version
+runs the trained detectors but does not include training code; the original training protocol
+and tools are in the [original SSCD repository](https://bitbucket.org/ffl-salmon-at-sea/sscd/src/main/)
+(for TensorFlow 2 with Keras 2). Annotations in Pascal VOC format - e.g. the
+[manual focus](#manual-focus) export - can be used to retrain a detector.
 
 
 ## Development
@@ -297,6 +300,5 @@ Windows limits paths to 260 characters unless
 [5]: /docs/sscd_evaluate.md#evaluation-metrics-on-test-set-on-latest-training
 [6]: /docs/sscd_evaluate.md
 [7]: https://github.com/zzh8829/yolov3-tf2
-[8]: /docs/sscd_setup_for_training.md
 [9]: https://github.com/jobevers/diagonal-crop
 [10]: https://arxiv.org/pdf/1804.02767.pdf

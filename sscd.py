@@ -6,16 +6,19 @@ Created on Wed Jan 20 18:54:54 2021
 
 Purpose: Main script to run the Salmon Scale Circuli detector via a command-line interface. 
 
-Brief pipeline description:
-    (i) Convert scale image's format to jepgs
-    (ii) Detect focus location on each scale image
-    (iii) Extract scale transect images at different angles from detected focus
-    (iv) Detect circuli bands locations on transect images
-    (v) Calculate circuli spacings in each transect
-    
-    
+Pipeline:
+    1. Convert the scale images to 8-bit RGB jpegs
+    2. Detect the focus of each scale; a second pass (padded image, then a lower
+       score threshold) for scales without a focus
+    3. Find the outline of each scale and measure it (morphometrics)
+    4. Extract radial transects at the requested angles from each focus
+    5. Detect the circuli on the transects, calculate their spacings and place
+       them on the scale image
+    6. Write the results tables, and optionally draw the overlays
+
 Each run is written to a new folder <output root>/runs/<date>_<time>[_<run name>]
-(output root: --output_root, else $SSCD_OUTPUT_ROOT, else C:\\sscd_outputs / ~/sscd_outputs); see
+(output root: --output_root, else $SSCD_OUTPUT_ROOT, else the settings file's
+output_root, else C:\\sscd_outputs on Windows / ~/sscd_outputs); see
 sscd_libs/outputs.py for the folder layout.
 
 Usage:
@@ -47,12 +50,13 @@ from sscd_libs.helpers import (
     boolean_string,
     unpack_for_string,
     )
+from sscd_libs import fetch
 from sscd_libs.outputs import code_version, environment, new_run, output_root, write_info
 from sscd_libs.overlay import circuli_on_scale, draw_run_overlays, focus_by_scale, split_transect_ids
 from sscd_libs.runcontrol import RunControl, RunSlot, StopRequested, stage_log_formatter
 from sscd_libs.settings import load_settings
 
-from sscd_libs.detection import detect, plot_detections
+from sscd_libs.detection import detect, plot_detections, write_detections_per_img
 from sscd_libs.focus_retry import best_focus_box, retry_focus
 from sscd_libs.morphometrics import draw_outline, find_outline, measure
 
@@ -68,10 +72,7 @@ logger = logging.getLogger(__name__)
 
 # model files, resolved relative to the repository so sscd.py runs from any directory
 DATA_DIR = os.path.join(REPO_DIR, "data")
-WEIGHTS = {
-    "focus": os.path.join(DATA_DIR, "yoloV3_checkpoints", "focus_detector", "yolov3_train_190.tf"),
-    "circuli": os.path.join(DATA_DIR, "yoloV3_checkpoints", "circuli_detector", "yolov3_train_22.tf"),
-    }
+WEIGHTS = {detector: str(prefix) for detector, prefix in fetch.WEIGHTS.items()}
 CLASS_FILES = {
     "focus": os.path.join(DATA_DIR, "scales_label.names"),
     "circuli": os.path.join(DATA_DIR, "scale_transects_label.names"),
@@ -83,7 +84,7 @@ CLASS_FILES = {
 # ------------------------------------------------------------------------------
 def focus_checks(focus_dets_df):
         
-    # QA for circuli spacings - flag up detection anomalies
+    # QA for focus detections - flag up detection anomalies
     
     # issues counter
     issues = 0
@@ -117,8 +118,6 @@ def focus_checks(focus_dets_df):
     # report if no issues found
     if issues == 0:
         logger.info("... no apparent issues")
-         
-    return 0
 
 
 
@@ -148,7 +147,10 @@ def circuli_checks(circuli_dets_df, circuli_max_boxes):
     
     # Warning when more than 20% of spacings are over the large spacing tolerance 
     # NOTE: 20% is arbitrary at this point. Should be tunned with more usage and better grasp of common problems
-    prop_large_spacings = large_spacings.shape[0]/circuli_dets_df.shape[0]   
+    # (shares of the spacings that exist: not of the first circulus of each transect, nor of
+    # transects without circuli)
+    n_spacings = max(int(circuli_dets_df["spacing_px"].notna().sum()), 1)
+    prop_large_spacings = large_spacings.shape[0] / n_spacings
     if prop_large_spacings > 0.2:
         logger.warning("... Over 20% of extracted spacings are abnormally large. "
                        "Check circuli detection images as something might have gone wrong "
@@ -158,7 +160,7 @@ def circuli_checks(circuli_dets_df, circuli_max_boxes):
     
     # Warning when more than 30% of spacings are <= 1 pixel
     # NOTE: 30% is arbitrary at this point. Should be tunned with more usage and better grasp of common problems
-    prop_tiny_spacings = circuli_dets_df.query("spacing_px <= 1").shape[0]/circuli_dets_df.shape[0]   
+    prop_tiny_spacings = circuli_dets_df.query("spacing_px <= 1").shape[0] / n_spacings
     if prop_tiny_spacings > 0.3:
         logger.warning("...Over 30% of extracted spacings are abnormally small. "
                        "Check circuli detection images as something might have gone wrong "
@@ -197,8 +199,6 @@ def circuli_checks(circuli_dets_df, circuli_max_boxes):
     # report if no issues found
     if issues == 0:
         logger.info("... no apparent issues")
-
-    return 0
          
 
     
@@ -234,8 +234,8 @@ def scales_summary(scale_ids, focus, transect_ids, circuli, morph=None, angles=(
     rows = []
     for scale_id in scale_ids:
         c = circuli[circuli["scale_id"] == scale_id]
-        angles = sorted(t_angle[t_scale == scale_id])
-        empty = [a for a in angles if not (c["angle_deg"] == a).any()]
+        scale_angles = sorted(t_angle[t_scale == scale_id])
+        empty = [a for a in scale_angles if not (c["angle_deg"] == a).any()]
         rows.append({
             "scale_id": scale_id,
             "focus_found": scale_id in focus_score,
@@ -244,12 +244,12 @@ def scales_summary(scale_ids, focus, transect_ids, circuli, morph=None, angles=(
             "focus_method": focus_method.get(scale_id),
             # boxes found by the detector; > 1: only the most confident one is used
             "n_focus_boxes": n_focus_boxes.get(scale_id),
-            "n_transects": len(angles),
+            "n_transects": len(scale_angles),
             "total_n_circuli": len(c),
             # per transect with at least one circulus (transects without circuli are not
             # counted); empty if there are none
-            "mean_n_circuli": (round(len(c) / (len(angles) - len(empty)), 2)
-                               if len(angles) > len(empty) else None),
+            "mean_n_circuli": (round(len(c) / (len(scale_angles) - len(empty)), 2)
+                               if len(scale_angles) > len(empty) else None),
             # empty if no spacing exists (e.g. only one circulus per transect)
             "median_spacing_px": (round(c["spacing_px"].dropna().median(), 2)
                                   if c["spacing_px"].notna().any() else None),
@@ -259,7 +259,7 @@ def scales_summary(scale_ids, focus, transect_ids, circuli, morph=None, angles=(
             # manual focus review: why a scale has no focus (see manual_focus.py)
             "review_note": None,
         })
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows).astype({"n_focus_boxes": "Int64"})
 
 
 def second_focus_pass(args, paths, control, focus_found, missed):
@@ -283,10 +283,13 @@ def second_focus_pass(args, paths, control, focus_found, missed):
     for row in rescued.itertuples():
         # no longer a scale without detections
         (paths.no_focus / f"{row.img_id}.jpeg").unlink(missing_ok=True)
+        rows = rescued[rescued["img_id"] == row.img_id]
         if args["plot_dets"]:
             with Image.open(paths.scales / f"{row.img_id}.jpg") as im:
-                plot_detections(np.asarray(im.convert("RGB")), rescued[rescued["img_id"] == row.img_id],
-                                str(paths.focus_plots), fig_w=65, fig_h=60)
+                plot_detections(np.asarray(im.convert("RGB")), rows, str(paths.focus_plots), fig_w=65, fig_h=60)
+        if args["dets_separate_files"]:   # replaces the empty file of the standard pass
+            write_detections_per_img(rows.drop(columns=["focus_method", "n_focus_boxes"], errors="ignore"),
+                                     det_subdir=str(paths.per_image / "focus"))
     logger.warning(
         "Focus found only in the second pass for %d scale(s) - check them (focus_method in focus.csv and "
         "scales_summary.csv):\n\n\t%s\n", len(rescued),
@@ -328,9 +331,9 @@ def outline_scales(args, paths, control, scale_ids, focus):
     flagged = {s: m["outline_flags"] for s, m in morph.items() if m["outline_flags"]}
     control.set_failed("outline", len(flagged), "outline(s) to check")
     if flagged:
-        logger.warning("Scale outline to check for %d scale(s) - a scale touching the image border is cut off, so "
-                       "its area, perimeter and length are too small (outline_flags in scales_summary.csv; "
-                       "outlines drawn in %s):\n\n\t%s\n", len(flagged), paths.outline_plots,
+        logger.warning("Scale outline to check for %d scale(s) (outline_flags in scales_summary.csv; outlines "
+                       "drawn in %s). A scale touching the image border is cut off, so its area, perimeter and "
+                       "length are too small:\n\n\t%s\n", len(flagged), paths.outline_plots,
                        unpack_for_string(f"{s}: {f}" for s, f in flagged.items()))
     outlines = [o for o in outlines if len(o)]
     return (pd.concat(outlines, ignore_index=True) if outlines else pd.DataFrame(columns=OUTLINE_COLUMNS)), morph
@@ -372,7 +375,7 @@ def transects_and_circuli(args, paths, control, focus, transects_dir, stages=("t
                        "in the requested directions) - skipping circuli detection")
         return [], circuli, pd.DataFrame()
 
-    ## --- 5. Circuli detections (model for non-padded images, for conf thresh of 0.3)
+    ## --- 5. Circuli detections
     logger.info("Gearing up circuli detector")
     control.start_stage(stages[1], n_transects)
     control.counts.setdefault("circuli", 0)
@@ -439,7 +442,13 @@ def run_pipeline(args, paths, control):
 
     ## --- 1. Convert image files to jpeg format (work/scales)
     control.start_stage("convert", n_images)
-    images_tiff_to_jpeg(args["img_dir"], str(paths.scales), progress=control.progress_callback())
+    unreadable = images_tiff_to_jpeg(args["img_dir"], str(paths.scales), progress=control.progress_callback())
+    if unreadable:
+        control.set_failed("convert", len(unreadable), "could not be read")
+        logger.warning("%d image(s) could not be read and are left out (damaged or not an image):\n\n\t%s\n",
+                       len(unreadable), unpack_for_string(Path(p).name for p in unreadable))
+    if len(unreadable) == n_images:
+        raise RuntimeError("None of the images could be read.")
 
     ## --- 2. Focus detection
     logger.info("Gearing up focus detection")
@@ -482,7 +491,7 @@ def run_pipeline(args, paths, control):
     focus["x_px"] = (focus["xmin"] + focus["xmax"]) / 2
     focus["y_px"] = (focus["ymin"] + focus["ymax"]) / 2
     focus = focus.astype({c: int for c in ("xmin", "ymin", "xmax", "ymax")})
-    focus = focus.reindex(columns=FOCUS_COLUMNS)
+    focus = focus.reindex(columns=FOCUS_COLUMNS).astype({"n_focus_boxes": "Int64"})
 
     ## --- 2c. Scale outline and morphometrics (every scale; the focus picks the object)
     outlines, morph = outline_scales(args, paths, control, scale_ids, focus)
@@ -625,6 +634,12 @@ def main():
         help="score threshold of the second focus pass's last step (0: skip that step)",
     )
     args = vars(args_parser.parse_args())
+
+    # each transect direction once, as 0-359 degrees (e.g. -90 -> 270, 360 -> 0)
+    angles = sorted({a % 360 for a in args["transect_angles"]})
+    if angles != args["transect_angles"]:
+        print(f"Transect angles used: {' '.join(map(str, angles))}")
+    args["transect_angles"] = angles
 
     # --------------------------------------- #
     # --               Checks             --- #

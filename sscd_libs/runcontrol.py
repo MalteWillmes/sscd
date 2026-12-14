@@ -17,6 +17,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from sscd_libs.helpers import write_json_atomic
+
 STAGES = {
     "convert": "Converting images",
     "focus": "Focus detection",
@@ -43,6 +45,8 @@ LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
 def stage_log_formatter():
     """Formatter for sscd.log; use with RunControl.stage_filter on the same handler."""
     return logging.Formatter(LOG_FORMAT, LOG_DATEFMT, defaults={"sscd_stage": "-"})
+
+
 STOP_FILE = "STOP"
 SLOTS_DIR = ".run_slots"
 
@@ -52,22 +56,6 @@ class StopRequested(Exception):  # noqa: N818 - reads naturally as "raise StopRe
 
 
 # ------------------------------------------------------------------------------
-def _write_json_atomic(path, data, attempts=10):
-    tmp = Path(str(path) + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
-    # replace, so readers never see a half-written file. On Windows this fails while
-    # another process (e.g. the GUI) has the file open for reading - which only
-    # lasts milliseconds, so retry briefly.
-    for attempt in range(attempts):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == attempts - 1:
-                raise
-            time.sleep(0.05)
-
-
 def read_json(path):
     """Read a JSON file, or None if missing/unreadable (e.g. while being replaced)."""
     try:
@@ -147,7 +135,7 @@ class RunControl:
             pass
 
     def _write(self):
-        _write_json_atomic(self.run_dir / PROGRESS_FILE, {
+        write_json_atomic(self.run_dir / PROGRESS_FILE, {
             "status": self.status,
             "stage": self.stage,
             "stages": self.stages,
@@ -269,28 +257,54 @@ def _same_dir(a, b):
         return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
-def run_is_alive(output_root, run_dir, max_runs=16):
-    """True if some process currently holds a slot for `run_dir`."""
-    slots = Path(output_root) / SLOTS_DIR
-    for i in range(max_runs):
-        owner = slots / f"slot-{i}.owner"
+def _lock_held(lock_path):
+    """True if some process holds the OS lock on `lock_path` (False if the file is missing)."""
+    if not Path(lock_path).exists():
+        return False
+    with open(lock_path, "a+", encoding="utf-8") as fh:
+        return not _try_lock(fh)   # acquiring it means nobody held it (closing releases it)
+
+
+def slot_owner_pid(output_root, run_dir):
+    """PID of the process currently holding a run slot for `run_dir`, else None. Owner
+    files of ended processes are ignored: only a slot whose lock is held counts."""
+    for owner in sorted((Path(output_root) / SLOTS_DIR).glob("slot-*.owner")):
         info = read_text_lines(owner)
-        if len(info) >= 2 and _same_dir(info[1], run_dir):
-            with open(slots / f"slot-{i}.lock", "a+", encoding="utf-8") as fh:
-                if _try_lock(fh):
-                    return False  # lock was free: the owner process is gone
-                return True
-    return False
-
-
-def slot_owner_pid(output_root, run_dir, max_runs=16):
-    """PID of the process holding a slot for `run_dir`, if any (see run_is_alive)."""
-    slots = Path(output_root) / SLOTS_DIR
-    for i in range(max_runs):
-        info = read_text_lines(slots / f"slot-{i}.owner")
-        if len(info) >= 2 and _same_dir(info[1], run_dir):
-            return int(info[0])
+        if (len(info) >= 2 and _same_dir(info[1], run_dir)
+                and _lock_held(owner.with_suffix(".lock"))):
+            try:
+                return int(info[0])
+            except ValueError:
+                return None
     return None
+
+
+def run_is_alive(output_root, run_dir):
+    """True if some process currently holds a run slot for `run_dir`."""
+    return slot_owner_pid(output_root, run_dir) is not None
+
+
+class RunLock:
+    """
+    An exclusive lock on one task in one run folder (e.g. applying focus corrections),
+    held for the lifetime of the process - the OS releases it however the process ends.
+    """
+
+    def __init__(self, run_dir, name):
+        self.path = Path(run_dir) / f".{name}.lock"
+        self.fh = None
+
+    def acquire(self):
+        """True if acquired; False if another process holds it."""
+        fh = open(self.path, "a+", encoding="utf-8")  # noqa: SIM115 - kept open while holding the lock
+        if _try_lock(fh):
+            self.fh = fh
+            return True
+        fh.close()
+        return False
+
+    def held_elsewhere(self):
+        return self.fh is None and _lock_held(self.path)
 
 
 def read_text_lines(path):

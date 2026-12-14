@@ -12,8 +12,9 @@ Manual focus for scales of a finished run where SSCD found no focus.
 the run's own parameters, and adds them to results/focus.csv, circuli.csv and
 scales_summary.csv (focus_method = manual) and to the overlays. Scales marked as
 having no usable focus get a review_note in scales_summary.csv. Nothing already in
-the results is changed: only scales without a focus can be corrected. See
-sscd_libs/manual_focus.py for the corrections file.
+the results is changed: only scales without a focus can be corrected. Only one
+apply at a time per run (a lock on the run folder). See sscd_libs/manual_focus.py for
+the corrections file.
 """
 
 import argparse
@@ -29,10 +30,19 @@ from PIL import Image
 import sscd
 from sscd_libs import manual_focus as mf
 from sscd_libs.detection import plot_detections
-from sscd_libs.helpers import unpack_for_string
+from sscd_libs.helpers import unpack_for_string, write_text_atomic
+from sscd_libs.jobs import MANUAL_FOCUS_LOCK
 from sscd_libs.outputs import open_run, output_root, write_info
 from sscd_libs.overlay import draw_run_overlays, read_results_csv
-from sscd_libs.runcontrol import STOP_FILE, RunControl, RunSlot, StopRequested, read_json, stage_log_formatter
+from sscd_libs.runcontrol import (
+    STOP_FILE,
+    RunControl,
+    RunLock,
+    RunSlot,
+    StopRequested,
+    read_json,
+    stage_log_formatter,
+)
 from sscd_libs.settings import load_settings
 
 logger = logging.getLogger(__name__)
@@ -99,17 +109,21 @@ def apply_corrections(paths, info, control):
                     plot_detections(np.asarray(im.convert("RGB")), pd.DataFrame([r]), str(paths.focus_plots),
                                     plot_conf=False, fig_w=65, fig_h=60, img_id=r["scale_id"])
 
-    # --- results tables: add rows, replace the summary rows of the corrected scales
-    focus_all = pd.concat([focus_old, new_focus], ignore_index=True) if len(new_focus) else focus_old
-    focus_all.reindex(columns=sscd.FOCUS_COLUMNS).to_csv(paths.focus_csv, index=False)
+    # --- results tables: add rows, replace the summary rows of the corrected scales. All
+    #     tables are prepared first, then replaced together (each atomically), so a failure
+    #     before this point leaves the results unchanged.
+    tables = {}
+    if len(new_focus):
+        tables[paths.focus_csv] = pd.concat([focus_old, new_focus], ignore_index=True).reindex(
+            columns=sscd.FOCUS_COLUMNS).astype({"n_focus_boxes": "Int64"})
     if new_outlines and paths.outlines_csv.exists():
         old = read_results_csv(paths.outlines_csv)
         old = old[~old["scale_id"].isin(new_focus["scale_id"])]
-        pd.concat([old, *new_outlines], ignore_index=True).reindex(columns=sscd.OUTLINE_COLUMNS).to_csv(
-            paths.outlines_csv, index=False)
+        tables[paths.outlines_csv] = pd.concat([old, *new_outlines], ignore_index=True).reindex(
+            columns=sscd.OUTLINE_COLUMNS)
     if len(circuli):
-        circuli_all = pd.concat([read_results_csv(paths.circuli_csv), circuli], ignore_index=True)
-        circuli_all.reindex(columns=sscd.CIRCULI_COLUMNS).to_csv(paths.circuli_csv, index=False)
+        tables[paths.circuli_csv] = pd.concat([read_results_csv(paths.circuli_csv), circuli],
+                                              ignore_index=True).reindex(columns=sscd.CIRCULI_COLUMNS)
 
     summary = read_results_csv(paths.summary_csv)
     order = {scale_id: i for i, scale_id in enumerate(summary["scale_id"])}
@@ -126,31 +140,58 @@ def apply_corrections(paths, info, control):
     for r in excluded.to_dict("records"):
         note = r["note"] if isinstance(r["note"], str) and r["note"] else "no reason given"
         summary.loc[summary["scale_id"] == r["scale_id"], "review_note"] = f"no usable focus: {note}"
-    summary.to_csv(paths.summary_csv, index=False)
-
-    # --- overlays of the new scales
-    if args.get("overlays") and len(new_focus):
-        control.start_stage("manual_overlays", len(new_focus))
-        draw_run_overlays(paths, args["transect_angles"], args["img_dir"],
-                          progress=control.progress_callback(), scale_ids=new_focus["scale_id"].tolist())
+    tables[paths.summary_csv] = summary
 
     control.end_stages()
-    mf.mark_applied(paths, decisions["scale_id"].tolist())
+    for path, table in tables.items():
+        write_text_atomic(path, table.to_csv(index=False))
+    mf.mark_applied(paths, decisions)
     control.counts["focus_found"] = control.counts.get("focus_found", 0) + len(new_focus)
     if len(new_focus):
         logger.warning("Focus set by hand for %d scale(s) (focus_method = manual):\n\n\t%s\n",
                        len(new_focus), unpack_for_string(new_focus["scale_id"]))
+
+    # --- overlays of the new scales (the results are complete without them)
+    if args.get("overlays") and len(new_focus):
+        try:
+            control.start_stage("manual_overlays", len(new_focus))
+            draw_run_overlays(paths, args["transect_angles"], args["img_dir"],
+                              progress=control.progress_callback(), scale_ids=new_focus["scale_id"].tolist())
+        except (StopRequested, OSError) as err:
+            logger.warning("Overlays of the corrected scales not drawn (%s) - draw them with "
+                           "overlay_detections.py", err)
+        control.end_stages()
     return {"applied": datetime.now().isoformat(timespec="seconds"),
             "manual_focus": new_focus["scale_id"].tolist(), "no_usable_focus": excluded["scale_id"].tolist(),
             "focus_box_px": list(box), "circuli": len(circuli)}
 
 
+def _update_info(paths, **fields):
+    """Update fields of run_info.json, re-read first (the GUI writes it too). A field set
+    to None is removed."""
+    info = read_json(paths.info) or {}
+    for key, value in fields.items():
+        if value is None:
+            info.pop(key, None)
+        else:
+            info[key] = value
+    write_info(paths.info, info)
+    return info
+
+
 def apply(run_dir):
+    """Apply the pending focus corrections of a completed run. The run itself stays
+    completed; the progress of applying is recorded as run_info.json's manual_focus_job."""
     paths = open_run(run_dir)
-    info = read_json(paths.info)
+    info = read_json(paths.info) or {}
     if info.get("status") != "completed":
         raise RuntimeError(f"The run is {info.get('status')}; corrections can only be applied to a completed run.")
+    lock = RunLock(paths.root, MANUAL_FOCUS_LOCK)
+    if not lock.acquire():
+        print("Focus corrections are already being applied to this run.")
+        return
     if not len(mf.pending(paths)):
+        _update_info(paths, manual_focus_job=None)
         print("No corrections to apply.")
         return
 
@@ -161,35 +202,37 @@ def apply(run_dir):
     file_handler.addFilter(control.stage_filter)
     logger.info("Applying focus corrections (%s)", paths.focus_corrections)
 
-    def finish(**fields):
-        # the run itself stays completed; only what was added changes
-        info.update(status="completed", counts=control.counts, warnings=control.warnings, **fields)
-        write_info(paths.info, info)
-        control.set_status("completed")
-        (paths.root / STOP_FILE).unlink(missing_ok=True)
+    def job(status, **fields):
+        return _update_info(paths, manual_focus_job={"status": status, **fields})
 
     try:
-        slot = RunSlot(_output_root_of(paths), load_settings()["max_concurrent_runs"])
-        info.update(status="queued")
-        write_info(paths.info, info)
+        job("queued", started=datetime.now().isoformat(timespec="seconds"))
         control.set_status("queued")
-        slot.wait(paths.root, control, on_wait=lambda: logger.info("Waiting for a free run slot..."))
-        info.update(status="running")
-        write_info(paths.info, info)
+        RunSlot(_output_root_of(paths), load_settings()["max_concurrent_runs"]).wait(
+            paths.root, control, on_wait=lambda: logger.info("Waiting for a free run slot..."))
+        info = job("running", started=datetime.now().isoformat(timespec="seconds"))
         control.set_status("running")
         record = apply_corrections(paths, info, control)
     except StopRequested:
         logger.warning("Applying the focus corrections was stopped - the results are unchanged")
-        shutil.rmtree(paths.focus_plots / "manual_transects", ignore_errors=True)
-        finish()
+        _update_info(paths, manual_focus_job=None)
+        control.set_status("completed")
         return
     except BaseException as err:
         logger.exception("Applying the focus corrections failed - the results are unchanged")
-        finish(manual_focus_error=f"{type(err).__name__}: {err}")
+        job("failed", error=f"{type(err).__name__}: {err}")
+        control.set_status("completed")
         raise
+    finally:
+        shutil.rmtree(paths.focus_plots / "manual_transects", ignore_errors=True)
+        (paths.root / STOP_FILE).unlink(missing_ok=True)
+
+    info = read_json(paths.info) or {}
     info.setdefault("manual_focus", []).append(record)
-    info.pop("manual_focus_error", None)
-    finish()
+    info.pop("manual_focus_job", None)
+    info.update(counts=control.counts, warnings=control.warnings)
+    write_info(paths.info, info)
+    control.set_status("completed")
     logger.info("Focus corrections applied: %d scale(s) added, %d marked as having no usable focus",
                 len(record["manual_focus"]), len(record["no_usable_focus"]))
     logging.shutdown()

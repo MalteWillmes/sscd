@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from sscd_libs.helpers import REPO_DIR
+from sscd_libs.helpers import REPO_DIR, write_json_atomic
 
 HOME_OUTPUT_ROOT = Path.home() / "sscd_outputs"
 
@@ -329,5 +329,5 @@ def environment():
 
 
 def write_info(path, info):
-    """Write (or rewrite) an info JSON file."""
-    Path(path).write_text(json.dumps(info, indent=2, default=str), encoding="utf-8")
+    """Write (or rewrite) an info JSON file (atomically: the GUI reads it while runs write it)."""
+    write_json_atomic(path, info)

@@ -7,6 +7,7 @@ Usage:
 
 import argparse
 import sys
+import time
 import zipfile
 
 from sscd_libs.helpers import REPO_DIR, download_url
@@ -31,7 +32,14 @@ WEIGHTS_SENTINELS = [prefix.with_name(prefix.name + ".index") for prefix in WEIG
 
 
 def fetch_weights():
-    """Download and extract the trained YOLO checkpoints."""
+    """Download and extract the trained YOLO checkpoints (once, also when started from
+    several places at the same time - e.g. two browser tabs)."""
+    from sscd_libs.runcontrol import RunLock
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    lock = RunLock(DATA_DIR, "weights_download")
+    while not lock.acquire():
+        time.sleep(2)   # another download is in progress: wait for it
     if all(s.exists() for s in WEIGHTS_SENTINELS):
         print("Trained YOLO weights already present - skipping download.")
         return

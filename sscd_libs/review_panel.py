@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from streamlit_image_coordinates import streamlit_image_coordinates
 
 from sscd_libs import manual_focus as mf
-from sscd_libs.jobs import start_manual_focus
+from sscd_libs.jobs import manual_focus_state, start_manual_focus
 from sscd_libs.outputs import open_run
 from sscd_libs.runcontrol import read_json
 
@@ -65,8 +65,13 @@ def _new_click(key, click):
     return True
 
 
-def _points():
-    return st.session_state.setdefault("mf_points", {})
+def _points(run):
+    """Focus points clicked but not yet saved, per run and scale."""
+    return st.session_state.setdefault("mf_points", {}).setdefault(run, {})
+
+
+def _scale_key(run):
+    return f"mf_scale:{run}"
 
 
 def _next_pending(queue, after):
@@ -86,7 +91,7 @@ def _save(paths, queue, scale_id, decision, point=None, note=""):
         return
     nxt = _next_pending(queue, scale_id)
     if nxt:
-        st.session_state.mf_scale = nxt
+        st.session_state[_scale_key(paths.root.name)] = nxt
 
 
 def _undo(paths, scale_id):
@@ -94,12 +99,12 @@ def _undo(paths, scale_id):
         mf.remove_decision(paths, scale_id)
     except ValueError as err:
         st.session_state.mf_error = str(err)
-    _points().pop(scale_id, None)
+    _points(paths.root.name).pop(scale_id, None)
 
 
 def _apply(run_dir):
-    start_manual_focus(run_dir)
-    st.session_state.mf_applying = True
+    if not start_manual_focus(run_dir):
+        st.session_state.mf_error = "Corrections are already being applied to this run."
 
 
 @st.fragment
@@ -123,8 +128,16 @@ def focus_review_panel(run_dir):
                f"(focus_method = manual). {n_applied} applied so far.")
 
     if info.get("status") != "completed":
+        st.info("Only a completed run can be corrected." if info.get("status") in ("failed", "stopped")
+                else "The focus review is available when the run has completed.")
+        return
+    job = manual_focus_state(run_dir)
+    if job["state"] in ("starting", "running"):
         st.info("Focus corrections are being applied - see the progress above.")
         return
+    if job["state"] == "failed":
+        st.error(f"Applying the corrections failed: {job['error'] or 'see the log above'}. The results are "
+                 "unchanged; you can apply them again.")
     if err := st.session_state.pop("mf_error", None):
         st.error(err)
 
@@ -136,15 +149,18 @@ def focus_review_panel(run_dir):
 
 
 def _review_one(paths, run_dir, queue, open_items, info):
+    run = paths.root.name
     ids = [q["scale_id"] for q in open_items]
-    if st.session_state.get("mf_scale") not in ids:
-        st.session_state.mf_scale = next((q["scale_id"] for q in open_items if q["state"] == "pending"), ids[0])
+    if st.session_state.get(_scale_key(run)) not in ids:
+        st.session_state[_scale_key(run)] = next((q["scale_id"] for q in open_items if q["state"] == "pending"),
+                                                 ids[0])
     states = {q["scale_id"]: q for q in open_items}
-    scale_id = st.selectbox("Scale", ids, key="mf_scale",
+    scale_id = st.selectbox("Scale", ids, key=_scale_key(run),
                             format_func=lambda s: f"{s}  ({STATE_LABELS[states[s]['state']]})")
     item = states[scale_id]
+    key = f"{run}:{scale_id}"   # widget keys: per run and scale
 
-    points = _points()
+    points = _points(run)
     if scale_id not in points and item["decision"] == "focus":
         points[scale_id] = (int(item["x_px"]), int(item["y_px"]))
     point = points.get(scale_id)
@@ -158,8 +174,8 @@ def _review_one(paths, run_dir, queue, open_items, info):
     col_all, col_zoom = st.columns([3, 2])
     with col_all:
         click = streamlit_image_coordinates(_marked(overview, point, box, to_overview),
-                                            key=f"mf_over_{scale_id}", width="stretch", cursor="crosshair")
-        if _new_click(f"mf_over_{scale_id}", click):
+                                            key=f"mf_over:{key}", width="stretch", cursor="crosshair")
+        if _new_click(f"mf_over:{key}", click):
             k = full.width / click["width"]
             point = points[scale_id] = (int(round(click["x"] * k)), int(round(click["y"] * k)))
             st.rerun(scope="fragment")
@@ -172,8 +188,8 @@ def _review_one(paths, run_dir, queue, open_items, info):
             crop = full.crop((x0, y0, x0 + ZOOM_SIDE, y0 + ZOOM_SIDE)).resize((ZOOM_WIDTH, ZOOM_WIDTH))
             zoom_click = streamlit_image_coordinates(
                 _marked(crop, point, box, ZOOM_WIDTH / ZOOM_SIDE, offset=(x0, y0)),
-                key=f"mf_zoom_{scale_id}", width="stretch", cursor="crosshair")
-            if _new_click(f"mf_zoom_{scale_id}", zoom_click):
+                key=f"mf_zoom:{key}", width="stretch", cursor="crosshair")
+            if _new_click(f"mf_zoom:{key}", zoom_click):
                 k = ZOOM_SIDE / zoom_click["width"]
                 points[scale_id] = (int(round(x0 + zoom_click["x"] * k)), int(round(y0 + zoom_click["y"] * k)))
                 st.rerun(scope="fragment")
@@ -186,9 +202,9 @@ def _review_one(paths, run_dir, queue, open_items, info):
                   on_click=_save, args=(paths, queue, scale_id, "focus", point))
     with col_none:
         with st.popover("No usable focus", width="stretch"):
-            reason = st.text_input("Reason (recorded in scales_summary.csv)", key=f"mf_reason_{scale_id}",
+            reason = st.text_input("Reason (recorded in scales_summary.csv)", key=f"mf_reason:{key}",
                                    placeholder="e.g. regenerated scale, focus damaged")
-            st.button("Mark as no usable focus", key=f"mf_none_{scale_id}",
+            st.button("Mark as no usable focus", key=f"mf_none:{key}",
                       on_click=_save, args=(paths, queue, scale_id, "no_focus", None, reason))
     if item["state"] in ("focus", "no_focus"):
         st.button("Undo the decision for this scale", type="tertiary", on_click=_undo, args=(paths, scale_id))
@@ -204,8 +220,8 @@ def _review_one(paths, run_dir, queue, open_items, info):
 def _export(paths, info):
     with st.expander("Export as training data"):
         st.caption("Writes the manually set foci as Pascal VOC annotations, with the scale images, to "
-                   "`annotations/focus/` in the run folder: training data for the focus detector, and "
-                   "ground truth for eval_detector.py.")
+                   "`annotations/focus/` in the run folder: training data for the focus detector, and ground "
+                   "truth for evaluating another run or a retrained detector on these scales.")
         include = st.checkbox("Also export the foci SSCD detected itself (marked as unverified - check them "
                               "before training)", key="mf_export_detected")
         if st.button("Export focus annotations"):

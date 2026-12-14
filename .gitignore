@@ -188,3 +188,10 @@ docs/comments and ideas.md
 
 
 .Rproj.user
+
+# SSCD: lock file of the weights download (sscd_libs/fetch.py)
+data/.*.lock
+# R and Claude Code local files
+.Rhistory
+.RData
+.claude/

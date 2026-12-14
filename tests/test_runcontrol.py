@@ -83,7 +83,9 @@ def test_a_killed_run_frees_its_slot(tmp_path):
     finally:
         holder.kill()
         holder.wait()
-    time.sleep(0.5)
+    deadline = time.monotonic() + 15        # the OS frees the lock as the process ends
+    while run_is_alive(tmp_path, run_dir) and time.monotonic() < deadline:
+        time.sleep(0.2)
     assert not run_is_alive(tmp_path, run_dir)
     assert RunSlot(tmp_path, 1).try_acquire(tmp_path / "other")
 
@@ -121,3 +123,22 @@ def test_log_lines_and_warnings_carry_their_stage(tmp_path):
     assert "): Starting detection" in logs["focus"] and "[focus]" not in logs["focus"]
     assert "\tTummel 60300" in logs["focus"]             # continuation lines stay with their message
     assert "Summary" in logs["-"] and "duplicate" in logs["-"]
+
+
+def test_runs_in_any_slot_are_seen_alive(tmp_path):
+    # more than 16 slots (max_concurrent_runs has no upper limit)
+    held = [RunSlot(tmp_path, 25) for _ in range(20)]
+    for i, slot in enumerate(held):
+        assert slot.try_acquire(tmp_path / f"run-{i}")
+    assert run_is_alive(tmp_path, tmp_path / "run-19") and slot_owner_pid(tmp_path, tmp_path / "run-19")
+    assert not run_is_alive(tmp_path, tmp_path / "run-99")
+
+
+def test_run_lock_is_exclusive(tmp_path):
+    from sscd_libs.runcontrol import RunLock
+
+    first = RunLock(tmp_path, "manual_focus")
+    assert not first.held_elsewhere()
+    assert first.acquire()
+    assert not RunLock(tmp_path, "manual_focus").acquire()
+    assert RunLock(tmp_path, "manual_focus").held_elsewhere()

@@ -63,3 +63,22 @@ def test_duplicate_images_are_found(tmp_path):
     b.save(tmp_path / "b.tif")              # same size, different content
     groups = find_duplicate_images(sorted(str(p) for p in tmp_path.glob("*.tif")))
     assert [[p.split("\\")[-1].split("/")[-1] for p in g] for g in groups] == [["a (1).tif", "a.tif"]]
+
+
+@pytest.mark.parametrize("bad", ['allowed_input_roots = "/mnt/x"', "allowed_input_roots = [1]",
+                                 "max_concurrent_runs = 0", 'max_concurrent_runs = "2"', "output_root = 5"])
+def test_invalid_settings_are_refused(tmp_path, monkeypatch, bad):
+    settings_file = tmp_path / "settings.toml"
+    settings_file.write_text(bad + "\n")
+    monkeypatch.setenv("SSCD_SETTINGS", str(settings_file))
+    with pytest.raises(ValueError):
+        load_settings()
+
+
+def test_paths_outside_the_allowed_roots_are_refused_without_opening_them(tmp_path, monkeypatch):
+    settings = {"allowed_input_roots": [str((tmp_path / "archive").resolve())]}
+    opened = []
+    monkeypatch.setattr("pathlib.Path.resolve", lambda self, *a, **k: opened.append(self) or self)
+    assert not input_dir_allowed(r"\\other-server\share", settings)
+    assert not input_dir_allowed(tmp_path / "elsewhere", settings)
+    assert opened == []

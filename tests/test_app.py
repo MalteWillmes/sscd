@@ -29,7 +29,9 @@ def test_folder_and_angles_are_validated(app, example_scales, tmp_path):
 
     app.text_input(key="img_dir").set_value(str(example_scales)).run()
     assert app.success[0].value.startswith("3 images")
-    assert not _start_button(app).disabled
+    # Start run also needs the trained weights, which a fresh checkout may not have yet
+    from conftest import WEIGHTS_PRESENT
+    assert _start_button(app).disabled != WEIGHTS_PRESENT
 
     angles = next(t for t in app.text_input if t.label.startswith("Transect angles"))
     angles.set_value("0, 400").run()
@@ -62,7 +64,7 @@ def test_focus_review_shows_scales_without_focus(output_root):
     at.run()
     assert not at.exception
     assert "Focus review" in [h.value for h in at.subheader]
-    assert at.selectbox(key="mf_scale").options == ["B  (to review)", "C  (to review)"]
+    assert at.selectbox(key=f"mf_scale:{run.name}").options == ["B  (to review)", "C  (to review)"]
     assert next(b for b in at.button if b.label == "Set focus here").disabled   # no click yet
 
 
@@ -75,4 +77,15 @@ def test_run_that_is_still_starting_shows_without_errors(output_root):
     at.query_params["run"] = run.name
     at.run()
     assert not at.exception
+    assert "Focus review" not in [h.value for h in at.subheader]
+
+
+@pytest.mark.parametrize("name", ["..", ".", "../runs", "missing"])
+def test_invalid_run_names_in_the_address_are_ignored(output_root, name):
+    (output_root / "runs").mkdir(parents=True)
+    at = AppTest.from_file(str(REPO_DIR / "sscd_app.py"), default_timeout=60)
+    at.query_params["run"] = name
+    at.run()
+    assert not at.exception
+    assert not any(b.label == "Stop run" for b in at.button)
     assert "Focus review" not in [h.value for h in at.subheader]

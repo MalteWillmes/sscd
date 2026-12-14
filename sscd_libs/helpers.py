@@ -9,9 +9,12 @@ Module for miscellaneous utility functions
 """
 
 import argparse
+import json
 import logging
 import os
 import shutil
+import tempfile
+import time
 from pathlib import Path
 
 import requests
@@ -51,6 +54,38 @@ def clean_output_dir(dir_path):
             shutil.rmtree(dir_path)
         except OSError as e:
             logger.warning("Could not delete %s: %s", dir_path, e.strerror)
+
+
+# ------------------------------------------------------------------------------
+def replace_file(src, dst, attempts=40):
+    """os.replace with retries: on Windows it fails while another process (e.g. the GUI)
+    has `dst` open for reading, which only lasts milliseconds."""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05)
+
+
+def write_text_atomic(path, text):
+    """Write a text file so that readers never see it half-written (a temporary file
+    next to it, then replaced), also when several processes write the same file."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        replace_file(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def write_json_atomic(path, data):
+    write_text_atomic(path, json.dumps(data, indent=2, default=str))
 
 
 # ------------------------------------------------------------------------------

@@ -19,7 +19,7 @@ import tomllib
 from pathlib import Path
 
 DEFAULTS = {
-    "output_root": None,          # None: $SSCD_OUTPUT_ROOT, else C:\sscd_outputs / ~/sscd_outputs
+    "output_root": None,          # None: C:\sscd_outputs on Windows, ~/sscd_outputs elsewhere
     "allowed_input_roots": [],    # empty: any folder
     "max_concurrent_runs": 1,
 }
@@ -40,16 +40,42 @@ def load_settings():
         if unknown:
             raise ValueError(f"Unknown setting(s) in {path}: {', '.join(sorted(unknown))}")
         settings.update(user)
+        _check_types(settings, path)
     settings["allowed_input_roots"] = [str(Path(p).expanduser().resolve())
                                        for p in settings["allowed_input_roots"]]
-    settings["max_concurrent_runs"] = max(1, int(settings["max_concurrent_runs"]))
     return settings
 
 
+def _check_types(settings, path):
+    # e.g. allowed_input_roots = "/mnt/x" (a string, not a list) would otherwise be read
+    # character by character - "/" allowing every folder
+    roots = settings["allowed_input_roots"]
+    if not isinstance(roots, list) or not all(isinstance(r, str) and r.strip() for r in roots):
+        raise ValueError(f'{path}: allowed_input_roots must be a list of folders, e.g. ["/mnt/scale_archive"]')
+    if settings["output_root"] is not None and not (isinstance(settings["output_root"], str)
+                                                    and settings["output_root"].strip()):
+        raise ValueError(f"{path}: output_root must be a folder, e.g. \"/data/sscd_outputs\"")
+    n = settings["max_concurrent_runs"]
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise ValueError(f"{path}: max_concurrent_runs must be a whole number of at least 1")
+
+
+def _inside(path, roots):
+    return any(path == Path(r) or Path(r) in path.parents for r in roots)
+
+
 def input_dir_allowed(path, settings):
-    """True if `path` is inside one of the allowed input roots (or none are configured)."""
+    """
+    True if `path` is inside one of the allowed input roots (or none are configured).
+
+    First checked on the path as written, without touching the file system - so a path
+    elsewhere (e.g. \\\\other-server\\share on a Windows server) is refused without being
+    opened - then on the resolved path, so links cannot lead outside the roots.
+    """
     roots = settings["allowed_input_roots"]
     if not roots:
         return True
-    path = Path(path).expanduser().resolve()
-    return any(path == Path(r) or Path(r) in path.parents for r in roots)
+    written = Path(os.path.normcase(os.path.abspath(os.path.expanduser(path))))
+    if not _inside(written, [os.path.normcase(r) for r in roots]):
+        return False
+    return _inside(Path(path).expanduser().resolve(), roots)

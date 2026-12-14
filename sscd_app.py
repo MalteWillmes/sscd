@@ -12,6 +12,7 @@ going if the browser tab is closed, and are listed again when the app reopens.
 """
 
 import collections
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -31,6 +32,7 @@ from sscd_libs.folders import (
 from sscd_libs.jobs import (
     FINISHED,
     check_input_dir,
+    manual_focus_state,
     parse_angles,
     recent_runs,
     run_state,
@@ -65,17 +67,17 @@ try:
 except (OSError, ValueError) as err:
     st.error(f"Invalid settings file {settings_path()}: {err}")
     st.stop()
-ROOT = output_root(settings["output_root"])
+ROOT = output_root()   # also from the settings file (sscd_libs/outputs.py)
 RUNS_DIR = ROOT / "runs"
 
 
 def shown_run():
     """The run shown in this browser tab (?run=<run folder name>), if valid."""
     name = st.query_params.get("run")
-    if not name or Path(name).name != name:  # a bare folder name only, never a path
+    if not name or Path(name).name != name or name in (".", ".."):  # a bare folder name only
         return None
     run_dir = RUNS_DIR / name
-    return run_dir if run_dir.is_dir() else None
+    return run_dir if run_dir.is_dir() and run_dir.resolve().parent == RUNS_DIR.resolve() else None
 
 
 # --- header ---------------------------------------------------------------------
@@ -100,7 +102,8 @@ if "img_dir" not in st.session_state:
 
 def _browse_start():
     current = Path(st.session_state.img_dir.strip().strip('"') or ".").expanduser()
-    if st.session_state.img_dir.strip() and current.is_dir() and input_dir_allowed(current, settings):
+    # allowed first: input_dir_allowed checks without opening the path
+    if st.session_state.img_dir.strip() and input_dir_allowed(current, settings) and current.is_dir():
         return current.resolve()
     return browse_shortcuts(settings)[0]
 
@@ -231,7 +234,14 @@ with st.expander("Advanced options"):
         disabled=not focus_retry, help="0 skips this step (only the padded retry is done)")
 
 can_start = weights_ok and folder["ok"] and angles is not None
-if st.button("Start run", type="primary", disabled=not can_start):
+def _just_started():
+    """True if this tab started a run in the last few seconds (a double-click on Start run)."""
+    last = st.session_state.get("last_start", 0.0)
+    st.session_state.last_start = time.monotonic()
+    return st.session_state.last_start - last < 5
+
+
+if st.button("Start run", type="primary", disabled=not can_start) and not _just_started():
     run_dir = start_run(folder["path"], run_name.strip(), angles, settings, overlays=overlays,
                         plot_dets=plot_dets, per_image_files=per_image, max_circuli=max_circuli,
                         focus_retry=focus_retry, focus_low_threshold=focus_low_threshold)
@@ -251,9 +261,10 @@ def run_panel(run_dir):
     status = s["status"]
     # when a run (or applying focus corrections) finishes, refresh the whole page, so the
     # focus review below shows the new state
+    job = manual_focus_state(run_dir)["state"]
     seen = st.session_state.setdefault("run_status_seen", {})
-    previous, seen[run_dir.name] = seen.get(run_dir.name), status
-    if previous is not None and previous != status and status in FINISHED:
+    previous, seen[run_dir.name] = seen.get(run_dir.name), (status, job)
+    if previous is not None and previous != (status, job) and status in FINISHED and job != "running":
         st.rerun()
 
     col_title, col_stop = st.columns([3, 1])

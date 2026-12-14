@@ -49,7 +49,8 @@ def test_decisions_and_review_queue(tmp_path):
     mf.remove_decision(paths, "C")
     assert {q["scale_id"]: q["state"] for q in mf.review_queue(paths)}["C"] == "pending"
 
-    mf.mark_applied(paths, ["B"])
+    pending = mf.pending(paths)
+    mf.mark_applied(paths, pending[pending["scale_id"] == "B"])
     assert {q["scale_id"]: q["state"] for q in mf.review_queue(paths)}["B"] == "applied"
     with pytest.raises(ValueError, match="already been applied"):
         mf.save_decision(paths, "B", "no_focus")

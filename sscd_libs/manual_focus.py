@@ -17,8 +17,8 @@ The corrections can also be exported as Pascal VOC annotations (training data fo
 the focus detector, and ground truth for eval_detector.py).
 """
 
-import os
 import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +28,7 @@ import pandas as pd
 from PIL import Image
 
 from sscd_libs.data_processing import list_input_images, tiff_to_jpg
+from sscd_libs.helpers import write_text_atomic
 
 COLUMNS = ["scale_id", "decision", "x_px", "y_px", "note", "decided", "applied"]
 DECISIONS = ("focus", "no_focus")
@@ -53,9 +54,7 @@ def read_corrections(paths):
 
 def _write_corrections(paths, df):
     paths.focus_corrections.parent.mkdir(parents=True, exist_ok=True)
-    tmp = paths.focus_corrections.with_suffix(".tmp")
-    df.reindex(columns=COLUMNS).to_csv(tmp, index=False)
-    os.replace(tmp, paths.focus_corrections)
+    write_text_atomic(paths.focus_corrections, df.reindex(columns=COLUMNS).to_csv(index=False))
 
 
 def _applied(row):
@@ -89,9 +88,14 @@ def remove_decision(paths, scale_id):
     _write_corrections(paths, df[df["scale_id"] != scale_id])
 
 
-def mark_applied(paths, scale_ids):
+def mark_applied(paths, applied):
+    """Mark the decisions in `applied` (rows of the corrections file) as applied - only if
+    unchanged since: a decision changed in the meantime stays pending, for the next apply."""
     df = read_corrections(paths)
-    df.loc[df["scale_id"].isin(scale_ids), "applied"] = _now()
+    key = ["scale_id", "decision", "x_px", "y_px", "decided"]
+    done = set(map(tuple, applied[key].astype(str).to_numpy()))
+    is_done = df[key].astype(str).apply(tuple, axis=1).isin(done)
+    df.loc[is_done, "applied"] = _now()
     _write_corrections(paths, df)
 
 
@@ -111,6 +115,8 @@ def review_queue(paths):
     if not paths.summary_csv.exists():
         return []
     summary = pd.read_csv(paths.summary_csv, dtype={"scale_id": str, "focus_method": str})
+    # (focus_method: not in runs made before the second focus pass)
+    summary = summary.reindex(columns=[*summary.columns.drop("focus_method", errors="ignore"), "focus_method"])
     missed = summary[(~summary["focus_found"].astype(bool)) | (summary["focus_method"] == MANUAL)]
     decisions = {r["scale_id"]: r for r in read_corrections(paths).to_dict("records")}
     queue = []
@@ -132,7 +138,7 @@ def focus_box_size(paths, image_width=None):
     """
     if paths.focus_csv.exists():
         focus = pd.read_csv(paths.focus_csv, dtype={"scale_id": str, "focus_method": str})
-        detected = focus[(focus["focus_method"] != MANUAL) & focus["xmin"].notna()]
+        detected = focus[(focus.get("focus_method") != MANUAL) & focus["xmin"].notna()]
         if len(detected):
             return (int(round((detected["xmax"] - detected["xmin"]).median())),
                     int(round((detected["ymax"] - detected["ymin"]).median())))
@@ -202,10 +208,11 @@ def export_annotations(paths, input_dir, include_detected=False):
 
     Returns (export folder, number of annotations).
     """
-    out = paths.root / "annotations" / "focus"
-    if out.exists():
-        shutil.rmtree(out)
-    (out / "images").mkdir(parents=True)
+    final = paths.root / "annotations" / "focus"
+    final.parent.mkdir(parents=True, exist_ok=True)
+    # written to a new folder first, which then replaces an earlier export
+    out = Path(tempfile.mkdtemp(dir=final.parent, prefix=".focus-"))
+    (out / "images").mkdir()
     (out / "xml").mkdir()
 
     decisions = read_corrections(paths)
@@ -214,7 +221,7 @@ def export_annotations(paths, input_dir, include_detected=False):
     rows = manual_focus_rows(decisions, focus_box_size(paths))
     rows = rows.assign(source="manual")
     if include_detected:
-        detected = focus[(focus["focus_method"] != MANUAL) & focus["xmin"].notna()]
+        detected = focus[(focus.get("focus_method") != MANUAL) & focus["xmin"].notna()]
         detected = detected[~detected["scale_id"].isin(rows["scale_id"] if len(rows) else [])]
         rows = pd.concat([rows, detected.assign(source="detected (unverified)")], ignore_index=True)
 
@@ -232,4 +239,7 @@ def export_annotations(paths, input_dir, include_detected=False):
                          "xmin": int(box[0]), "ymin": int(box[1]), "xmax": int(box[2]), "ymax": int(box[3])})
     pd.DataFrame(manifest, columns=["scale_id", "source", "focus_method", "xmin", "ymin", "xmax", "ymax"]
                  ).to_csv(out / "manifest.csv", index=False)
-    return out, len(manifest)
+    if final.exists():
+        shutil.rmtree(final)
+    out.rename(final)
+    return final, len(manifest)

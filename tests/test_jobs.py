@@ -68,3 +68,36 @@ def test_recent_runs_newest_first(tmp_path):
     rows = recent_runs(tmp_path)
     assert [r["run"] for r in rows] == ["2026-01-02_0900_b", "2026-01-01_1000_a"]
     assert rows[1]["circuli"] == 677
+
+
+def test_recent_runs_detect_dead_runs(tmp_path):
+    _run(tmp_path, "2026-01-03_0900_c", {"status": "running", "created": "2026-01-03T09:00:00"},
+         {"status": "running", "stages": {}, "counts": {}, "warnings": []})
+    assert recent_runs(tmp_path)[0]["status"] == "failed"
+
+
+def test_manual_focus_job_state(tmp_path):
+    from sscd_libs.jobs import MANUAL_FOCUS_LOCK, manual_focus_state
+    from sscd_libs.runcontrol import RunLock
+
+    now = datetime.now().isoformat(timespec="seconds")
+    old = (datetime.now() - timedelta(minutes=10)).isoformat(timespec="seconds")
+    d = _run(tmp_path, "2026-01-01_1000_m", {"status": "completed"})
+    assert manual_focus_state(d)["state"] is None
+
+    info = {"status": "completed", "manual_focus_job": {"status": "starting", "requested": now}}
+    (d / "run_info.json").write_text(json.dumps(info))
+    assert manual_focus_state(d)["state"] == "starting"        # the process is loading
+
+    lock = RunLock(d, MANUAL_FOCUS_LOCK)
+    assert lock.acquire()
+    info["manual_focus_job"] = {"status": "running", "started": old}
+    (d / "run_info.json").write_text(json.dumps(info))
+    assert manual_focus_state(d)["state"] == "running"          # the lock is held
+    lock.fh.close()                                               # the process ends without recording it
+
+    state = manual_focus_state(d)
+    assert state["state"] == "failed" and "stopped unexpectedly" in state["error"]
+    recorded = json.loads((d / "run_info.json").read_text())
+    assert recorded["status"] == "completed"                     # the run itself is unaffected
+    assert recorded["manual_focus_job"]["status"] == "failed"

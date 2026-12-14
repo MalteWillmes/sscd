@@ -36,7 +36,7 @@ WORK_SIZE = 1200          # px, longest side the outline is found at
 TEXTURE_SIGMA = 0.012     # smoothing of the texture energy, fraction of WORK_SIZE
 CLOSE = 0.02              # closing/opening of the scale region, fraction of WORK_SIZE
 OPEN_ATTACH = 0.06        # opening that cuts off thin attachments, fraction of WORK_SIZE
-SOLIDITY_MIN = 0.90       # below: "irregular outline" (VI scales: 0.90-0.99; notched Tummel 60300: 0.87)
+SOLIDITY_MIN = 0.90       # below: "irregular outline" (110 test scales: 0.90-0.99; notched Tummel 60300: 0.87)
 EDGE_MARGIN = 2           # px (plus one traced pixel); an outline this close to the border touches it
 
 

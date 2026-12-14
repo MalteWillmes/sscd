@@ -39,7 +39,7 @@ gui = [
 ]
 
 [tool.deptry]
-known_first_party = ["sscd_libs"]
+known_first_party = ["sscd_libs", "obj_det_metrics", "tools", "yolov3_tf2"]
 
 [tool.pytest.ini_options]
 markers = [

@@ -21,7 +21,9 @@ sys.path.insert(0, str(REPO_DIR))  # sscd.py, sscd_app.py etc. live at the repos
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "1")
 os.environ["SSCD_SETTINGS"] = str(REPO_DIR / "tests" / "no_such_settings.toml")
 
-WEIGHTS_PRESENT = (REPO_DIR / "data" / "yoloV3_checkpoints" / "circuli_detector" / "yolov3_train_22.tf.index").exists()
+from sscd_libs.fetch import WEIGHTS_SENTINELS  # after REPO_DIR is on sys.path
+
+WEIGHTS_PRESENT = all(p.exists() for p in WEIGHTS_SENTINELS)
 needs_weights = pytest.mark.skipif(not WEIGHTS_PRESENT, reason="trained weights not downloaded")
 
 

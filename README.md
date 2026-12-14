@@ -106,17 +106,19 @@ closed polygon in pixels of the scale image.
   scale radius for back-calculation, measured on the same transects as the circuli.
 - `outline_flags` - check these scales (outlines drawn in `work/outline/` with `--plot_dets True`):
   - `touches the image border`: the scale is cut off, so its area, perimeter and length are
-    too small (the radii along transects that don't reach the cut are unaffected). In the VI
-    images this is the case for 99 of 110 scales, whose posterior field runs off the bottom
-    of the frame.
+    too small (the radii along transects that don't reach the cut are unaffected). This is
+    common when the image is not much larger than the scale: in a test set of 110 scales imaged
+    at 3840 x 2160 pixels, the posterior field ran off the bottom of the frame in 99. To measure
+    whole scales, image them so that the entire scale fits in the frame.
   - `irregular outline`: solidity below 0.90, e.g. part of a faint scale missed.
   - `focus outside the outline`, `no outline found`.
 
 **Focus QC flags**
 - `focus_method`: `standard`, or found in the **second pass**, which retries only scales without
   a focus: `padded` (image padded to the training aspect ratio, 3840 x 2748) and then
-  `low_threshold` (best box above `--focus_low_threshold`, default 0.1). On 110 test scales it
-  found 7 of 16 missed foci without adding false ones. Check these scales on the overlays.
+  `low_threshold` (best box above `--focus_low_threshold`, default 0.1). In a test set of 110
+  scales imaged at 3840 x 2160 pixels, it found 7 of the 16 foci the standard pass missed, with no
+  false ones. Check these scales on the overlays.
   `manual`: set by hand after the run (see [Manual focus](#manual-focus)).
 - `n_focus_boxes` > 1: several focus boxes were found; the most confident one is used. All boxes
   are drawn in `work/focus` - check for several scales in one image or a false detection.

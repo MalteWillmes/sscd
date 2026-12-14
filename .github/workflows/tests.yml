@@ -10,6 +10,7 @@ permissions: {}
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -35,12 +36,15 @@ jobs:
         run: uv run --frozen python -m sscd_libs.fetch weights
 
       - name: Run tests
-        run: uv run --frozen python -m pytest -v
+        env:
+          SSCD_REQUIRE_WEIGHTS: "1"   # the slow tests must run here, not be skipped
+        run: uv run --frozen python -m pytest -v -rs
 
   # most users are on Windows: the fast tests there too (file locks, paths, the
   # C:\sscd_outputs default); the slow ones need the weights and run above
   tests-windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -56,4 +60,4 @@ jobs:
         run: uv sync --frozen --dev --extra gui
 
       - name: Run the fast tests
-        run: uv run --frozen python -m pytest -v -m "not slow"
+        run: uv run --frozen python -m pytest -v -rs -m "not slow"

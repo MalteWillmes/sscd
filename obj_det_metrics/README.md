@@ -1,3 +1,5 @@
+> **In SSCD:** only `lib/` of this project is included (used by `sscd_libs/evaluation.py`, with SSCD's additions of F1 and the mean centre error); `pascalvoc.py` and the sample data described below are not. Licence: `LICENSE`.
+
 <p align="left"> 
 <img src="https://zenodo.org/badge/DOI/10.5281/zenodo.2554189.svg">
 </p>

@@ -6,7 +6,11 @@ root = true
 charset = utf-8
 end_of_line = lf
 insert_final_newline = true
-trim_trailing_whitespace = true
+# off: much of the code keeps the original SSCD's formatting, which editors would change
+trim_trailing_whitespace = false
+
+[*.bat]
+end_of_line = crlf
 
 [*.{py,rst,ini}]
 indent_style = space

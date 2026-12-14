@@ -43,6 +43,9 @@ uv run python -m sscd_libs.fetch weights
 ```
 
 Re-run `uv sync --dev --extra gui` after pulling changes (plain `uv sync` removes the GUI packages).
+This makes a second environment, in `.venv` in the SSCD folder - separate from the one
+`start_sscd.bat` keeps in `%LOCALAPPDATA%`. On Windows, if the SSCD folder is in Dropbox/OneDrive
+or has a long path, first point uv elsewhere (see [Quick notes](#quick-notes-windows-paths)).
 
 
 ## Outputs
@@ -67,7 +70,7 @@ or by default `C:\sscd_outputs` (`~/sscd_outputs` on Linux/macOS, or if `C:\` is
  │    ├── overlays/              <scale>_overlay.jpg: outline and circuli drawn on the scale
  │    ├── annotations/focus/     manual foci exported as training data (Pascal VOC)
  │    └── work/                  images of each step - can be deleted once checked (keep
- │                               transects/ to evaluate the circuli detector)
+ │                               scales/ and transects/ to evaluate the detectors)
  │         ├── scales/           jpeg copies of the input scales
  │         ├── focus/            focus drawn on each scale; no_focus/, second_pass/
  │         ├── outline/          outline, length and radii drawn on each scale
@@ -78,16 +81,21 @@ or by default `C:\sscd_outputs` (`~/sscd_outputs` on Linux/macOS, or if `C:\` is
 
 **`circuli.csv`**: `scale_id`, `transect_id` (`<scale id>_<angle>`), `angle_deg`, `circulus_nr`
 (from the focus outwards), `class_name`, `score`, `spacing_px` (to the previous circulus),
-`dist_from_focus_px`, `x_px`/`y_px` (centre on the scale image), `xmin`...`ymax` (box in the
-transect image). Distances are in pixels of the original image. Only transects with circuli
-appear; `scales_summary.csv` lists every scale and its transects without circuli.
+`dist_from_focus_px`, `beyond_outline`, `x_px`/`y_px` (centre on the scale image),
+`xmin`...`ymax` (box in the transect image). Distances are in pixels of the original image. Only
+transects with circuli appear; `scales_summary.csv` lists every scale and its transects without
+circuli. Transects run to the image border, not to the scale's edge: `beyond_outline` is `True`
+for a detection more than 5% farther from the focus than the scale's outline along its transect
+- on the slide or on debris rather than on the scale - so these can be excluded (empty where the
+scale has no outline radius in that direction). The 5% keeps real outermost circuli where the
+outline lies slightly inside a faint margin (see below).
 
 **`focus.csv`**: `scale_id`, `class_name`, `score`, `focus_method`, `n_focus_boxes`,
 `xmin`...`ymax` (box), `x_px`/`y_px` (centre). Only scales with a focus appear; a focus set by
 hand has no `score`.
 
 **`scales_summary.csv`**: `scale_id`, `focus_found`, `focus_score`, `focus_method`,
-`n_focus_boxes`, `n_transects`, `total_n_circuli`, `mean_n_circuli` (per transect with at least
+`n_focus_boxes`, `n_transects`, `total_n_circuli`, `n_circuli_beyond_outline`, `mean_n_circuli` (per transect with at least
 one circulus), `median_spacing_px`, `transects_without_circuli` (angles), the scale
 morphometrics (`outline_found`, `area_px2`, `perimeter_px`, `length_px`, `width_px`, `solidity`,
 `radius_<angle>_px`, `outline_flags`; see below) and `review_note` (manual focus review).
@@ -98,7 +106,9 @@ closed polygon in pixels of the scale image.
 **Scale morphometrics** (every scale, in pixels - not yet calibrated to µm):
 - the outline is found from the image itself (no trained model): the scale is busier (circuli)
   and darker than the slide; debris touching it is cut off. On synthetic scales the outline lies
-  within about 2 px of the true edge.
+  within about 2 px of the true edge. On real scales whose margin is faint (the outermost
+  circulus barely visible), it can follow the last clearly visible circulus instead - a few
+  percent inside the edge, so area and radii are then slightly underestimated.
 - `area_px2`, `perimeter_px` of the outline; `length_px` and `width_px` are the maximum and
   minimum Feret diameters (largest and smallest caliper width), so they don't depend on how the
   scale lies in the image; `solidity` = area / convex hull area.
@@ -123,6 +133,11 @@ closed polygon in pixels of the scale image.
 - `n_focus_boxes` > 1: several focus boxes were found; the most confident one is used. All boxes
   are drawn in `work/focus` - check for several scales in one image or a false detection.
 - Identical duplicate image files are reported (GUI and run warnings), as they would be counted twice.
+- 16-bit images: many cameras store 10-14-bit data in 16-bit files. The bit depth is decided once
+  for all images of a run, from the largest value among them (recorded as `input_bit_depth` in
+  `run_info.json`), so images from one camera are all scaled alike.
+- The circuli quality checks warn about spacings above 250 pixels - a value for images like the
+  training images (3840 x 2748 at 6.25x); at other resolutions, judge the spacings accordingly.
 
 
 ## Web app
@@ -135,8 +150,8 @@ http://localhost:8501.
   *Recent folders*, or *Browse folders*. The folder is checked immediately (images, clashing
   names, duplicates).
 - Set a run name, transect angles and advanced options; start the run.
-- Follow progress per stage, counts and warnings. *Stop run* ends after the current image and
-  keeps the results.
+- Follow progress per stage, counts and warnings. *Stop run* ends after the current image; the
+  run's images and log are kept, but the results tables are only written by a run that completes.
 
 Runs are separate processes: they keep going if the browser is closed. One run executes at a
 time per output root (also counting command-line runs); others wait in a queue. Overlays are on
@@ -166,9 +181,10 @@ changes. If applying fails, the results are unchanged and it can be applied agai
   retrained detector on these scales with `eval_detector.py`. Optionally with the detector's own
   foci, marked as unverified in the manifest.
 
-From the command line, e.g. with a corrections file written by hand - a CSV with the columns
-`scale_id`, `decision` (`focus` or `no_focus`), `x_px`, `y_px` (focus centre, in pixels of the
-scale image) and `note`:
+From the command line, e.g. with a corrections file written by hand: save it as
+`results/focus_corrections.csv` in the run folder - a CSV with the columns `scale_id`, `decision`
+(exactly `focus` or `no_focus`), `x_px`, `y_px` (focus centre, in pixels of the scale image) and
+`note`:
 
 ```bash
 uv run python manual_focus.py apply --run_dir "<run folder>"
@@ -181,19 +197,20 @@ Optional `~/.sscd/settings.toml` (or the file in `SSCD_SETTINGS`):
 
 ```toml
 output_root = "/data/sscd_outputs"
-allowed_input_roots = ["/mnt/scale_archive"]   # restrict input folders; hides "Choose folder..."
+allowed_input_roots = ["/mnt/scale_archive"]   # input folders the web app accepts; hides "Choose folder..."
 max_concurrent_runs = 1
 ```
 
 The app has no login and only listens on `localhost` (`.streamlit/config.toml`); expose it
 through a reverse proxy with single sign-on. Everyone who can open it can see, stop and correct
-every run.
+every run. `allowed_input_roots` restricts the web app only, not `sscd.py` run directly.
 
 
 ## Command line
 
 ```bash
-uv run python run_example.py                    # the 3 bundled example scales (--overlay, --eval, --no_plots)
+uv run python run_example.py                    # the 3 bundled example scales (--overlay, --eval, --no_plots;
+                                                 # --eval evaluates the bundled example detections)
 uv run python sscd.py --img_dir "Z:\scales\2024" --run_name 2024-batch1
 uv run python overlay_detections.py --latest    # draw detections of the latest run onto the scales
 uv run python manual_focus.py apply --run_dir "<run folder>"   # add foci set by hand (see Manual focus)
@@ -211,7 +228,7 @@ project's `.venv` after `uv sync`, or the one `start_sscd.bat` made in
 |---|---|---|
 | `--img_dir` | Folder of scale images (`.tif`/`.tiff`/`.jpg`/`.jpeg`, 8/16-bit, grey or colour); only read | |
 | `--run_name` | Appended to the run folder name | |
-| `--output_root` | Root folder for all outputs | `$SSCD_OUTPUT_ROOT`, else `C:\sscd_outputs` (Windows) / `~/sscd_outputs` |
+| `--output_root` | Root folder for all outputs | `$SSCD_OUTPUT_ROOT`, else the settings file's `output_root`, else `C:\sscd_outputs` (Windows) / `~/sscd_outputs` |
 | `--run_dir` | Write to exactly this new/empty folder instead | |
 | `--transect_angles` | Transect directions in degrees (0 = right, 90 = up); each used once, as 0-359 | `0 45 90 135 180` |
 | `--plot_dets` | Save the detections and outlines drawn on the images (`work/focus`, `work/outline`, `work/circuli`) | `True` |
@@ -229,8 +246,9 @@ project's `.venv` after `uv sync`, or the one `start_sscd.bat` made in
 | `--output_root` | Where to look for `--latest` | as `sscd.py` |
 | `--label_every` | Number every n-th circulus (0: none) | `0` |
 
-Overlays show the focus box (yellow), each transect's outline and a tick at each circulus, one
-colour per transect. If `work/` was deleted, the original images are used.
+Overlays show the scale's outline (white), the focus box (yellow), each transect's outline and a
+tick at each circulus, one colour per transect. If `work/` was deleted, the original images are
+used. `overlay_detections.py` redraws (replaces) a run's existing overlays.
 
 ### Speed and memory
 
@@ -306,7 +324,8 @@ Windows limits paths to 260 characters unless
 - **SSCD folder:** `start_sscd.bat` keeps its environment in `%LOCALAPPDATA%\sscd\envs\`, so the
   SSCD folder can be anywhere. With `uv sync` inside a long path, TensorFlow's deep file paths
   break the install (import errors); keep the environment elsewhere with
-  `setx UV_PROJECT_ENVIRONMENT "%LOCALAPPDATA%\sscd\venv"`.
+  `setx UV_PROJECT_ENVIRONMENT "%LOCALAPPDATA%\sscd\venv"` (cmd) or
+  `setx UV_PROJECT_ENVIRONMENT "$env:LOCALAPPDATA\sscd\venv"` (PowerShell).
 - **Output root:** output files are named after the image and angle, so long image file names
   plus a deep output root can fail. The default `C:\sscd_outputs` is short for this reason; keep
   any other root (`SSCD_OUTPUT_ROOT`) short too.
@@ -317,8 +336,8 @@ Windows limits paths to 260 characters unless
 **References:** [yolov3-tf2][7] · [Diagonal crop][9] · [Object-Detection-Metrics][4] · [YOLOv3][10]
 
 [4]: https://github.com/rafaelpadilla/Object-Detection-Metrics
-[5]: /docs/sscd_evaluate.md#evaluation-metrics-on-test-set-on-latest-training
-[6]: /docs/sscd_evaluate.md
+[5]: docs/sscd_evaluate.md#evaluation-metrics-on-test-set-on-latest-training
+[6]: docs/sscd_evaluate.md
 [7]: https://github.com/zzh8829/yolov3-tf2
 [9]: https://github.com/jobevers/diagonal-crop
 [10]: https://arxiv.org/pdf/1804.02767.pdf

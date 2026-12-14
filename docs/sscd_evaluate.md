@@ -58,6 +58,12 @@ An important caveat in the evaluation process is the quality of the annotation d
     focus box of each scale, so this evaluates the focus that SSCD actually used; foci set by hand
     ([manual focus](../README.md#manual-focus)) are left out.
 
+  - The [manual focus](../README.md#manual-focus) export can serve as focus annotations, with two
+    caveats: its boxes all have the median size of the run's detected foci, so the IoU-based
+    metrics partly measure box size - the mean centre error (MCE) is the more meaningful figure;
+    and with *Also export the foci SSCD detected* the annotations include the detector's own,
+    unchecked foci, so evaluating the same detector against them is circular.
+
 
 ### 1. Setting-up directories and files to use in evaluation
 
@@ -96,7 +102,7 @@ An important caveat in the evaluation process is the quality of the annotation d
 - Proceed with the labelling process, using the mouse to delimit rectangular boxes around **every target object** (the circulus in this case) present in each image
   - It is **critical** that each bounding box delimits the <ins>entirety</ins> of the target object in the image as accurately as possible, as exemplified below for labelling circuli
 
-  ![](../docs/images//labelImg_object_delimiting.jpg)
+  ![](../docs/images/labelImg_object_delimiting.jpg)
 
   - Useful [hotkeys](https://github.com/tzutalin/labelImg#hotkeys) include:
     - `w` - create a new box

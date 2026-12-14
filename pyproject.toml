@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # license as an SPDX expression
 
 [dependency-groups]
 dev = [
@@ -25,7 +25,7 @@ dependencies = [
   "tensorflow>=2.16.0,<3.0.0",
   "absl-py>=1.0.0,<2.0.0"
 ]
-description = ""
+description = "Salmon Scale Circuli Detector: focus, circuli and scale outline detection on salmon scale images"
 license = "MIT"
 name = "sscd"
 readme = "README.md"

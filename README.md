@@ -29,6 +29,10 @@ This is a fork of [NINAnor/sscd](https://github.com/NINAnor/sscd), updated for T
    `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`).
 2. Get the code: `git clone https://github.com/MalteWillmes/sscd.git` (or download the ZIP).
 3. Start the web app: double-click `start_sscd.bat` (Windows) or run `./start_sscd.sh` (Linux/macOS).
+   A desktop shortcut on Windows: right-click the desktop > *New* > *Shortcut*, enter
+   `cmd.exe /c "<SSCD folder>\start_sscd.bat"` and name it SSCD; for the SSCD icon, open its
+   *Properties* > *Change Icon...* and choose `assets\sscd_icon.ico`. (This also works where
+   Windows is set to open `.bat` files in an editor instead of running them.)
 
 The first start installs everything (a few minutes, including a suitable Python - SSCD needs
 3.11 or 3.12) and offers to download the trained weights (~790 MB, into the SSCD folder's

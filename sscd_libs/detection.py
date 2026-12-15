@@ -458,7 +458,6 @@ def detect(
             progress(i, len(img_filepaths))
 
 
-    # (images without detections: only their img_id - pandas deprecates all-NA frames in concat)
     has_dets = [df["score"].notna().any() for df in img_detections_dfs]
     if any(has_dets):
         columns = img_detections_dfs[has_dets.index(True)].columns

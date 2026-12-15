@@ -185,3 +185,5 @@ data/yoloV3_checkpoints.partial/
 data/.*.lock
 # Claude Code local files
 .claude/
+# local Windows shortcuts (they contain this computer's paths)
+*.lnk

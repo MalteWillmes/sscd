@@ -100,11 +100,9 @@ def draw_overlay(scale_img, focus_bbox, angles, circuli, out_path, label_every=0
             continue  # focus on the image border: this transect was not extracted
         colour = TRANSECT_COLOURS[i % len(TRANSECT_COLOURS)]
 
-        # transect outline (corners in transect-image coordinates: u along, v across)
         corners = [(0, 0), (geom.length, 0), (geom.length, geom.width), (0, geom.width)]
         draw.polygon([transect_to_image(geom, u, v) for u, v in corners], outline=colour, width=outline_width)
 
-        # angle label just beyond the far end of the transect, kept inside the image
         lx, ly = transect_to_image(geom, geom.length, geom.width / 2)
         label = f"{angle_deg}\N{DEGREE SIGN}"
         left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
@@ -112,7 +110,6 @@ def draw_overlay(scale_img, focus_bbox, angles, circuli, out_path, label_every=0
         ly = min(max(ly - (bottom - top) / 2, 0), height - (bottom - top))
         draw.text((lx, ly), label, fill=colour, font=font, **halo)
 
-        # a tick across the transect at each circulus, spanning its detection box
         for det in circuli[circuli["angle_deg"] == angle_deg].itertuples():
             p0 = transect_to_image(geom, det.dist_from_focus_px, det.ymin)
             p1 = transect_to_image(geom, det.dist_from_focus_px, det.ymax)

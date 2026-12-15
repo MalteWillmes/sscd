@@ -6,7 +6,6 @@
 #        SMT - Signal Multimedia and Telecommunications Lab                               #
 #        COPPE - Universidade Federal do Rio de Janeiro                                   #
 #        Last modification: Oct 9th 2018                                                 #
-###########################################################################################
 
 import os
 import sys
@@ -42,7 +41,7 @@ class Evaluator:
             (e.g iou per detection, detected gts)
         Returns:
             A list of dictionaries andone or more Dataframes. 
-            
+
             Each dictionary contains information and metrics of each class.
             The keys of each dictionary are:
             dict['class']: class representing the current dictionary;
@@ -54,7 +53,7 @@ class Evaluator:
             dict['total positives']: total number of ground truth positives;
             dict['total TP']: total number of True Positive detections;
             dict['total FP']: total number of False Negative detections;
-            
+
             res_by_image: number TPs, FP, and FNs per class in each image
         """
         ret = []  # list containing metrics (precision, recall, average precision) of each class
@@ -64,12 +63,11 @@ class Evaluator:
         detections = []
         # Get all classes
         classes = []
-        
-        #breakpoint()
+
         res_by_image = pd.DataFrame()
         dets_details = pd.DataFrame()
         gts_details = pd.DataFrame()
-        
+
         # Loop through all bounding boxes and separate them into GTs and detections
         for bb in boundingboxes.getBoundingBoxes():
             # [imageName, class, confidence, (bb coordinates XYX2Y2)]
@@ -92,7 +90,7 @@ class Evaluator:
         classes = sorted(classes)
         # Precision x Recall is obtained individually by each class
         # Loop through by classes
-                
+
         for c in classes:
             # Get only detection of class c
             dects = []
@@ -111,15 +109,12 @@ class Evaluator:
             det = Counter([cc[0] for cc in gts])
             for key, val in det.items():
                 det[key] = np.zeros(val)
-            # print("Evaluating class: %s (%d detections)" % (str(c), len(dects)))
             # Loop through detections
             for d in range(len(dects)):
-                # print('dect %s => %s' % (dects[d][0], dects[d][3],))
                 # Find ground truth image
                 gt = [gt for gt in gts if gt[0] == dects[d][0]]
                 iouMax = sys.float_info.min
                 for j in range(len(gt)):
-                    # print('Ground truth gt => %s' % (gt[j][3],))
                     iou = Evaluator.iou(dects[d][3], gt[j][3])
                     if iou > iouMax:
                         iouMax = iou
@@ -129,23 +124,18 @@ class Evaluator:
                     if det[dects[d][0]][jmax] == 0:
                         TP[d] = 1  # count as true positive
                         det[dects[d][0]][jmax] = 1  # flag as already 'seen'
-                        # print("TP")
-                        #breakpoint()
                         cx_det = (dects[d][3][2] + dects[d][3][0])/2
                         cy_det = (dects[d][3][3] + dects[d][3][1])/2
                         cx_gt = (gt[jmax][3][2] + gt[jmax][3][0])/2
                         cy_gt = (gt[jmax][3][3] + gt[jmax][3][1])/2
                         centerError[d] = ((cx_det - cx_gt)**2 + (cy_det - cy_gt)**2)**0.5
-                        #print(centerError[d])
                     else:
                         FP[d] = 1  # count as false positive
-                        # print("FP")
                 # - A detected "cat" is overlaped with a GT "cat" with IOU >= IOUThreshold.
                 else:
                     FP[d] = 1  # count as false positive
-                    # print("FP")
                 iou_max[d] = iouMax
-            
+
             if get_details:
                 cl_dets_details = {
                     "imageName" : [item[0] for item in dects], 
@@ -158,14 +148,14 @@ class Evaluator:
                     "FP" : FP,
                     "center_error": centerError
                     }
-            
+
                 cl_dets_details =  pd.DataFrame(cl_dets_details).sort_values(by=['imageName', 'cx_det'])
                 cl_dets_details['det_num'] = cl_dets_details.groupby('imageName',sort=False).cumcount() + 1
                 dets_details = pd.concat([dets_details, cl_dets_details])
-                   
+
                 cl_gts_hit = [x.tolist() for x in det.values()]       
                 cl_gts_hit = [int(item) for sublist in cl_gts_hit for item in sublist]
-            
+
                 cl_gts_details = {
                     'imageName': [item[0] for item in gts],
                     "class" : c,
@@ -173,14 +163,12 @@ class Evaluator:
                     "cy_gt" : [(item[3][3] + item[3][1])/2 for item in gts],
                     'detected': cl_gts_hit
                     }
-            
+
                 cl_gts_details = pd.DataFrame(cl_gts_details).sort_values(by=['imageName', 'cx_gt'])
                 cl_gts_details['gt_num'] = cl_gts_details.groupby('imageName', sort=False).cumcount() + 1
                 gts_details = pd.concat([gts_details, cl_gts_details])
-                
-                
-            #breakpoint()
-            
+
+
             # Count detections (TPs and FPs) by image
             dets_summary_by_image = {
                 "imageName" : [item[0] for item in dects], 
@@ -188,9 +176,9 @@ class Evaluator:
                 "FP" : FP,
                 "MCE": centerError
                 }           
-            
+
             dets_summary_by_image = pd.DataFrame(dets_summary_by_image).groupby("imageName").agg({"TP":"sum", "FP":"sum", "MCE": "mean"})                       
-            
+
             # Count gts by image
             num_gts_by_image = Counter([item[0] for item in gts])
             num_gts_by_image = pd.DataFrame(list(num_gts_by_image.items()), columns=['imageName', 'GT'])
@@ -204,7 +192,7 @@ class Evaluator:
             c_res_by_image["class"] = c
             c_res_by_image = c_res_by_image[['imageName', 'GT', 'TP', 'FP', 'FN', 'MCE', "class"]]
             res_by_image = pd.concat([res_by_image, c_res_by_image])
-                
+
             # compute precision, recall and average precision
             acc_FP = np.cumsum(FP)
             acc_TP = np.cumsum(TP)
@@ -229,11 +217,11 @@ class Evaluator:
                 'mean center error': np.nansum(centerError)/np.sum(TP)
             }
             ret.append(r)
-        
+
 
         return ret, res_by_image, dets_details, gts_details            
-        
-    
+
+
     def PlotPrecisionRecallCurve(self,
                                  boundingBoxes,
                                  IOUThreshold=0.5,
@@ -274,12 +262,11 @@ class Evaluator:
             dict['total TP']: total number of True Positive detections;
             dict['total FP']: total number of False Negative detections;
         """
-        
+
         results, res_by_image, dets_details, gts_details = self.GetPascalVOCMetrics(boundingBoxes, IOUThreshold, method, get_details)
         result = None
-        
-        #breakpoint()
-        
+
+
         # Each resut represents a class
         for result in results:
             if result is None:
@@ -300,8 +287,6 @@ class Evaluator:
                 if method == MethodAveragePrecision.EveryPointInterpolation:
                     plt.plot(mrec, mpre, '--r', label='Interpolated precision (every point)')
                 elif method == MethodAveragePrecision.ElevenPointInterpolation:
-                    # Uncomment the line below if you want to plot the area
-                    # plt.plot(mrec, mpre, 'or', label='11-point interpolated precision')
                     # Remove duplicates, getting only the highest precision of each recall value
                     nrec = []
                     nprec = []
@@ -317,69 +302,15 @@ class Evaluator:
             plt.ylabel('precision')
             if showAP:
                 ap_str = "{0:.2f}%".format(average_precision * 100)
-                # ap_str = "{0:.4f}%".format(average_precision * 100)
                 plt.title('Precision x Recall curve \nClass: %s, AP: %s' % (str(classId), ap_str))
             else:
                 plt.title('Precision x Recall curve \nClass: %s' % str(classId))
             plt.legend(shadow=True)
             plt.grid()
-            ############################################################
-            # Uncomment the following block to create plot with points #
-            ############################################################
-            # plt.plot(recall, precision, 'bo')
-            # labels = ['R', 'Y', 'J', 'A', 'U', 'C', 'M', 'F', 'D', 'B', 'H', 'P', 'E', 'X', 'N', 'T',
-            # 'K', 'Q', 'V', 'I', 'L', 'S', 'G', 'O']
-            # dicPosition = {}
-            # dicPosition['left_zero'] = (-30,0)
-            # dicPosition['left_zero_slight'] = (-30,-10)
-            # dicPosition['right_zero'] = (30,0)
-            # dicPosition['left_up'] = (-30,20)
-            # dicPosition['left_down'] = (-30,-25)
-            # dicPosition['right_up'] = (20,20)
-            # dicPosition['right_down'] = (20,-20)
-            # dicPosition['up_zero'] = (0,30)
-            # dicPosition['up_right'] = (0,30)
-            # dicPosition['left_zero_long'] = (-60,-2)
-            # dicPosition['down_zero'] = (-2,-30)
-            # vecPositions = [
-            #     dicPosition['left_down'],
-            #     dicPosition['left_zero'],
-            #     dicPosition['right_zero'],
-            #     dicPosition['right_zero'],  #'R', 'Y', 'J', 'A',
-            #     dicPosition['left_up'],
-            #     dicPosition['left_up'],
-            #     dicPosition['right_up'],
-            #     dicPosition['left_up'],  # 'U', 'C', 'M', 'F',
-            #     dicPosition['left_zero'],
-            #     dicPosition['right_up'],
-            #     dicPosition['right_down'],
-            #     dicPosition['down_zero'],  #'D', 'B', 'H', 'P'
-            #     dicPosition['left_up'],
-            #     dicPosition['up_zero'],
-            #     dicPosition['right_up'],
-            #     dicPosition['left_up'],  # 'E', 'X', 'N', 'T',
-            #     dicPosition['left_zero'],
-            #     dicPosition['right_zero'],
-            #     dicPosition['left_zero_long'],
-            #     dicPosition['left_zero_slight'],  # 'K', 'Q', 'V', 'I',
-            #     dicPosition['right_down'],
-            #     dicPosition['left_down'],
-            #     dicPosition['right_up'],
-            #     dicPosition['down_zero']
-            # ]  # 'L', 'S', 'G', 'O'
-            # for idx in range(len(labels)):
-            #     box = dict(boxstyle='round,pad=.5',facecolor='yellow',alpha=0.5)
-            #     plt.annotate(labels[idx],
-            #                 xy=(recall[idx],precision[idx]), xycoords='data',
-            #                 xytext=vecPositions[idx], textcoords='offset points',
-            #                 arrowprops=dict(arrowstyle="->", connectionstyle="arc3"),
-            #                 bbox=box)
             if savePath is not None:
                 plt.savefig(os.path.join(savePath, classId + '_PRC.png'))
             if showGraphic is True:
                 plt.show(block = False)
-                #plt.show()
-                # plt.waitforbuttonpress()
                 plt.pause(0.05)
         return results, res_by_image, dets_details, gts_details
 
@@ -402,21 +333,15 @@ class Evaluator:
         ap = 0
         for i in ii:
             ap = ap + np.sum((mrec[i] - mrec[i - 1]) * mpre[i])
-        # return [ap, mpre[1:len(mpre)-1], mrec[1:len(mpre)-1], ii]
         return [ap, mpre[0:len(mpre) - 1], mrec[0:len(mpre) - 1], ii]
 
     @staticmethod
     # 11-point interpolated average precision
     def ElevenPointInterpolatedAP(rec, prec):
-        # def CalculateAveragePrecision2(rec, prec):
         mrec = []
-        # mrec.append(0)
         [mrec.append(e) for e in rec]
-        # mrec.append(1)
         mpre = []
-        # mpre.append(0)
         [mpre.append(e) for e in prec]
-        # mpre.append(0)
         recallValues = np.linspace(0, 1, 11)
         recallValues = list(recallValues[::-1])
         rhoInterp = []
@@ -442,7 +367,6 @@ class Evaluator:
         pvals.append(0)
         [pvals.append(e) for e in rhoInterp]
         pvals.append(0)
-        # rhoInterp = rhoInterp[::-1]
         cc = []
         for i in range(len(rvals)):
             p = (rvals[i], pvals[i - 1])
@@ -457,23 +381,6 @@ class Evaluator:
 
     # For each detections, calculate IOU with reference
     @staticmethod
-    def _getAllIOUs(reference, detections):
-        ret = []
-        bbReference = reference.getAbsoluteBoundingBox(BBFormat.XYX2Y2)
-        # img = np.zeros((200,200,3), np.uint8)
-        for d in detections:
-            bb = d.getAbsoluteBoundingBox(BBFormat.XYX2Y2)
-            iou = Evaluator.iou(bbReference, bb)
-            # Show blank image with the bounding boxes
-            # img = add_bb_into_image(img, d, color=(255,0,0), thickness=2, label=None)
-            # img = add_bb_into_image(img, reference, color=(0,255,0), thickness=2, label=None)
-            ret.append((iou, reference, d))  # iou, reference, detection
-        # cv2.imshow("comparing",img)
-        # cv2.waitKey(0)
-        # cv2.destroyWindow("comparing")
-        return sorted(ret, key=lambda i: i[0], reverse=True)  # sort by iou (from highest to lowest)
-
-    @staticmethod
     def iou(boxA, boxB):
         # if boxes dont intersect
         if Evaluator._boxesIntersect(boxA, boxB) is False:
@@ -485,8 +392,6 @@ class Evaluator:
         assert iou >= 0
         return iou
 
-    # boxA = (Ax1,Ay1,Ax2,Ay2)
-    # boxB = (Bx1,By1,Bx2,By2)
     @staticmethod
     def _boxesIntersect(boxA, boxB):
         if boxA[0] > boxB[2]:

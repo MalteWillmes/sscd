@@ -41,16 +41,14 @@ def load_settings():
             raise ValueError(f"Unknown setting(s) in {path}: {', '.join(sorted(unknown))}")
         settings.update(user)
         _check_types(settings, path)
-    # as written (absolute) - not resolved: a mapped drive or DFS root (P:\, \\domain\share)
-    # resolves to one particular server, which the paths users type don't match
+    # not resolved: a mapped drive or DFS root would resolve to one particular server
     roots = [os.path.abspath(os.path.expanduser(p)) for p in settings["allowed_input_roots"]]
     settings["allowed_input_roots"] = list(dict.fromkeys(roots))   # each once
     return settings
 
 
 def _check_types(settings, path):
-    # e.g. allowed_input_roots = "/mnt/x" (a string, not a list) would otherwise be read
-    # character by character - "/" allowing every folder
+    # a string here would be read per character - "/" allowing every folder
     roots = settings["allowed_input_roots"]
     if not isinstance(roots, list) or not all(isinstance(r, str) and r.strip() for r in roots):
         raise ValueError(f'{path}: allowed_input_roots must be a list of folders, e.g. ["/mnt/scale_archive"]')

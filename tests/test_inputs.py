@@ -84,7 +84,6 @@ def test_paths_outside_the_allowed_roots_are_refused_without_opening_them(tmp_pa
     assert opened == []
 
 
-
 def test_bit_depth_is_decided_per_batch(tmp_path):
     from sscd_libs.data_processing import batch_bit_depth
 

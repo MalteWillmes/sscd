@@ -1,6 +1,7 @@
 """Manual focus for scales where SSCD found no focus (manual_focus.py, sscd_libs/manual_focus.py)."""
 
 import json
+import shutil
 import subprocess
 import sys
 
@@ -104,11 +105,9 @@ def test_no_usable_focus_is_recorded_without_detection(tmp_path):
 
 @pytest.mark.slow
 @needs_weights
-def test_apply_a_manual_focus_to_the_example_run(tmp_path):
-    run_dir = tmp_path / "run"
-    subprocess.run([sys.executable, str(REPO_DIR / "sscd.py"), "--img_dir", str(REPO_DIR / "data" / "example_scales"),
-                    "--run_dir", str(run_dir), "--output_root", str(tmp_path), "--plot_dets", "False",
-                    "--overlays", "True"], cwd=REPO_DIR, check=True, capture_output=True)
+def test_apply_a_manual_focus_to_the_example_run(example_run, tmp_path):
+    run_dir = tmp_path / "runs" / "example"
+    shutil.copytree(example_run, run_dir)
     paths = RunPaths(run_dir)
     before = pd.read_csv(paths.summary_csv).set_index("scale_id")
 
@@ -134,7 +133,6 @@ def test_apply_a_manual_focus_to_the_example_run(tmp_path):
     assert (paths.overlays / "Tummel 60300_overlay.jpg").exists()
     assert len(list(paths.transects.glob("Tummel 60300_*.jpg"))) == 5
     assert mf.review_queue(paths)[0]["state"] == "applied"
-
 
 
 def test_an_interrupted_apply_can_be_applied_again(tmp_path):

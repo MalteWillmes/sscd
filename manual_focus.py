@@ -50,7 +50,6 @@ logger = logging.getLogger(__name__)
 
 
 def _output_root_of(paths):
-    # a run made by the GUI or with --run_name lives in <output root>/runs/<run>
     return paths.root.parent.parent if paths.root.parent.name == "runs" else output_root()
 
 
@@ -69,9 +68,7 @@ def apply_corrections(paths, info, control):
     args = {**info["parameters"], "img_dir": info["input_dir"]}
     decisions = mf.pending(paths)
     focus_old = read_results_csv(paths.focus_csv)
-    # only scales without a focus from the detector can be corrected: never change existing
-    # results. A manual focus of a pending decision is left over from an apply that was
-    # interrupted: its rows are replaced.
+    # never change detected foci; manual rows of pending decisions are left from an interrupted apply
     has_focus = focus_old.dropna(subset=["xmin"])
     detected = set(has_focus.loc[has_focus.get("focus_method") != mf.MANUAL, "scale_id"])
     already = decisions["scale_id"].isin(detected)
@@ -94,11 +91,9 @@ def apply_corrections(paths, info, control):
     if len(new_focus):
         for r in new_focus.to_dict("records"):
             mf.scale_jpg(paths, args["img_dir"], r["scale_id"])
-            # the outline again, now with the focus (it picks the scale and gives the radii)
             rows, morph[r["scale_id"]] = sscd.outline_scale(paths, r["scale_id"], (r["x_px"], r["y_px"]),
                                                             args["transect_angles"], plot=args["plot_dets"])
             new_outlines.append(rows)
-        # cut into a staging folder, so only the new transects are detected
         staging = paths.focus_plots / "manual_transects"
         if staging.exists():
             shutil.rmtree(staging)
@@ -117,9 +112,7 @@ def apply_corrections(paths, info, control):
                     plot_detections(np.asarray(im.convert("RGB")), pd.DataFrame([r]), str(paths.focus_plots),
                                     plot_conf=False, fig_w=65, fig_h=60, img_id=r["scale_id"])
 
-    # --- results tables: add rows, replace the summary rows of the corrected scales. All
-    #     tables are prepared first, then replaced together (each atomically), so a failure
-    #     before this point leaves the results unchanged.
+    # all tables are prepared first and replaced together at the end
     tables = {}
     if len(new_focus) or redo:
         tables[paths.focus_csv] = pd.concat([focus_old, new_focus], ignore_index=True).reindex(
@@ -153,7 +146,6 @@ def apply_corrections(paths, info, control):
     tables[paths.summary_csv] = summary
 
     control.end_stages()
-    # every file must be replaceable (not open in e.g. Excel) before any is changed
     for path in [*tables, paths.focus_corrections]:
         try:
             with open(path, "a", encoding="utf-8"):
@@ -163,7 +155,6 @@ def apply_corrections(paths, info, control):
     for path, table in tables.items():
         write_text_atomic(path, table.to_csv(index=False))
     mf.mark_applied(paths, decisions)
-    # the run's counts, from the tables as they are now
     def total(column):   # (columns missing in runs made by older versions)
         return int(pd.to_numeric(summary.get(column), errors="coerce").fillna(0).sum()) if column in summary else None
 
@@ -174,7 +165,6 @@ def apply_corrections(paths, info, control):
         logger.warning("Focus set by hand for %d scale(s) (focus_method = manual):\n\n\t%s\n",
                        len(new_focus), unpack_for_string(new_focus["scale_id"]))
 
-    # --- overlays of the new scales (the results are complete without them)
     if args.get("overlays") and len(new_focus):
         try:
             control.start_stage("manual_overlays", len(new_focus))
@@ -210,7 +200,7 @@ def apply(run_dir):
     if info.get("status") != "completed":
         raise RuntimeError(f"The run is {info.get('status')}; corrections can only be applied to a completed run.")
     lock = RunLock(paths.root, MANUAL_FOCUS_LOCK)
-    # (retried briefly: the GUI checks the lock now and then by taking it for a moment)
+    # retried: the GUI's lock check holds it for a moment
     if not any(lock.acquire() or time.sleep(0.5) for _ in range(10)):
         print("Focus corrections are already being applied to this run.")
         return
@@ -233,7 +223,7 @@ def apply(run_dir):
         job("queued", started=datetime.now().isoformat(timespec="seconds"))
         control.set_status("queued")
         slot = RunSlot(_output_root_of(paths), load_settings()["max_concurrent_runs"])
-        # (`slot` must stay referenced: the slot is held while its file stays open)
+        # keep `slot` referenced: the slot is held while its file is open
         slot.wait(paths.root, control, on_wait=lambda: logger.info("Waiting for a free run slot..."))
         info = job("running", started=datetime.now().isoformat(timespec="seconds"))
         control.set_status("running")

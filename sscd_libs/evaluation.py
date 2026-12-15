@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Wed Mar 1 09:34:24 2021
 
@@ -18,13 +17,11 @@ Also, some corrections required to finish the run in the original working direct
 """
 
 
-
 import glob
 import os
 from pathlib import Path
 import logging
 
-# import local packages
 from obj_det_metrics.lib.utils import (
     BBType,
     BBFormat,
@@ -39,12 +36,10 @@ from obj_det_metrics.lib.Evaluator import Evaluator
 logger = logging.getLogger(__name__)
 
 
-# box formats and coordinate types accepted by evaluate()
 BB_FORMATS = {"xywh": BBFormat.XYWH, "xyrb": BBFormat.XYX2Y2}
 COORDINATE_TYPES = {"abs": CoordinatesType.Absolute, "rel": CoordinatesType.Relative}
 
 
-# ------------------------------------------------------------------------------
 def getBoundingBoxes(directory,
                       isGT,
                       bbFormat,
@@ -57,16 +52,9 @@ def getBoundingBoxes(directory,
         allBoundingBoxes = BoundingBoxes()
     if allClasses is None:
         allClasses = []
-    # Read ground truths
     files = glob.glob(os.path.join(glob.escape(directory), "*.txt"))
     files.sort()
-    # Read GT detections from txt file
-    # Each line of the files in the groundtruths folder represents a ground truth bounding box
-    # (bounding boxes that a detector should detect)
-    # Each value of each line is  "class_id, x, y, width, height" respectively
-    # Class_id represents the class of the bounding box
-    # x, y represents the most top-left coordinates of the bounding box
-    # x2, y2 represents the most bottom-right coordinates of the bounding box
+    # one box per line: class [confidence] x1 y1 x2 y2
     for f in files:
         nameOfImage = Path(f).stem
         with open(f, "r", encoding="utf-8") as fh1:
@@ -77,7 +65,6 @@ def getBoundingBoxes(directory,
                 continue
             splitLine = line.split(" ")
             if isGT:
-                # idClass = int(splitLine[0]) #class
                 idClass = (splitLine[0])  # class
                 x = float(splitLine[1])
                 y = float(splitLine[2])
@@ -95,7 +82,6 @@ def getBoundingBoxes(directory,
                     BBType.GroundTruth,
                     format=bbFormat)
             else:
-                # idClass = int(splitLine[0]) #class
                 idClass = (splitLine[0])  # class
                 confidence = float(splitLine[1])
                 x = float(splitLine[2])
@@ -120,7 +106,6 @@ def getBoundingBoxes(directory,
     return allBoundingBoxes, allClasses
 
 
-# ------------------------------------------------------------------------------
 def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh', 
              detFormat = 'xywh', gtCoordinates = 'abs', detCoordinates = 'abs', 
              imgSize = (0,0), showPlot = True, get_details = False):
@@ -170,17 +155,13 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
         raise ValueError("imgSize (width, height) is required for relative coordinates")
 
 
-    # Get groundtruth boxes
     allBoundingBoxes, allClasses = getBoundingBoxes(
         gtFolder, True, gtFormat, gtCoordType, imgSize=imgSize)
-    
-    # Get detected boxes
+
     allBoundingBoxes, allClasses = getBoundingBoxes(
         detFolder, False, detFormat, detCoordType, allBoundingBoxes, allClasses, imgSize=imgSize)
     allClasses.sort()
 
-    # Annotation labels must match the detector's class names exactly, otherwise
-    # every detection counts as FP and every annotation as FN
     boxes = allBoundingBoxes.getBoundingBoxes()
     gt_classes = {bb.getClassId() for bb in boxes if bb.getBBType() == BBType.GroundTruth}
     det_classes = {bb.getClassId() for bb in boxes if bb.getBBType() != BBType.GroundTruth}
@@ -193,7 +174,6 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
     acc_AP = 0
     validClasses = 0
 
-    # Plot Precision x Recall curve
     detections, res_by_image, dets_details, gts_details = evaluator.PlotPrecisionRecallCurve(
         allBoundingBoxes,  # Object containing all bounding boxes (ground truths and detections)
         IOUThreshold=iouThreshold,  # IOU threshold
@@ -203,17 +183,15 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
         savePath=savePath,
         showGraphic=showPlot, 
         get_details=get_details)
-    
+
     loggerText = ["Evaluation results:\n\n"]
-    
+
     f = open(os.path.join(savePath, 'evaluation_results.txt'), 'w', encoding="utf-8")  # noqa: SIM115
     f.write('Object Detection Metrics\n')
     f.write('Average Precision (AP), Mean Center Error (MEC), Precision and Recall per class:')
-    
-    # each detection is a class
+
     for metricsPerClass in detections:
 
-        # Get metric values per each class
         cl = metricsPerClass['class']
         ap = metricsPerClass['AP']
         precision = metricsPerClass['precision']
@@ -224,7 +202,7 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
         total_FN = int(totalPositives - total_TP)
         MCE = round(metricsPerClass['mean center error'], 4)
         F1 = round(total_TP/(total_TP + (total_FN + total_FP)/2), 4)
-        
+
         if totalPositives > 0:
             validClasses = validClasses + 1
             acc_AP = acc_AP + ap
@@ -237,12 +215,12 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
             f.write('\nF1: %s' % F1)
             f.write('\n\nPrecision: %s' % prec)
             f.write('\nRecall: %s' % rec)
-            
+
             loggerText.append('\tTP = %s; FP = %s; FN = %s (%s)\n' % (total_TP,total_FP, total_FN, cl))
             loggerText.append('\tAP: %s (%s)\n' % (ap_str, cl))
             loggerText.append('\tMCE: %s (%s)\n' % (MCE, cl))
             loggerText.append('\tF1: %s (%s)\n' % (F1, cl))
-    
+
     if validClasses > 0:
         mAP = acc_AP / validClasses
         mAP_str = "{0:.2f}%".format(mAP * 100)
@@ -252,10 +230,9 @@ def evaluate(gtFolder, detFolder, savePath, iouThreshold = 0.5, gtFormat = 'xywh
     f.close()
     loggerText.append('\t......................\n\tmAP: %s\n' % mAP_str)
     logger.info("".join(loggerText))
-    
-    # write-out results by image
+
     res_by_image.to_csv(os.path.join(savePath, 'results_by_image.csv'), index=None)
-    
+
     if get_details:
         dets_details.to_csv(os.path.join(savePath, 'det_details.csv'), index=None)
         gts_details.to_csv(os.path.join(savePath, 'gt_details.csv'), index=None)

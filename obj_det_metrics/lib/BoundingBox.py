@@ -93,25 +93,11 @@ class BoundingBox:
         elif format == BBFormat.XYX2Y2:
             return (self._x, self._y, self._x2, self._y2)
 
-    def getRelativeBoundingBox(self, imgSize=None):
-        if imgSize is None and self._width_img is None and self._height_img is None:
-            raise IOError(
-                'Parameter \'imgSize\' is required. It is necessary to inform the image size.')
-        if imgSize is None:
-            return convertToRelativeValues((imgSize[0], imgSize[1]),
-                                           (self._x, self._y, self._w, self._h))
-        else:
-            return convertToRelativeValues((self._width_img, self._height_img),
-                                           (self._x, self._y, self._w, self._h))
-
     def getImageName(self):
         return self._imageName
 
     def getConfidence(self):
         return self._classConfidence
-
-    def getFormat(self):
-        return self._format
 
     def getClassId(self):
         return self._classId
@@ -126,27 +112,8 @@ class BoundingBox:
         return self._bbType
 
     @staticmethod
-    def compare(det1, det2):
-        det1BB = det1.getAbsoluteBoundingBox()
-        det1ImgSize = det1.getImageSize()
-        det2BB = det2.getAbsoluteBoundingBox()
-        det2ImgSize = det2.getImageSize()
-
-        if det1.getClassId() == det2.getClassId() and \
-           det1.classConfidence == det2.classConfidenc() and \
-           det1BB[0] == det2BB[0] and \
-           det1BB[1] == det2BB[1] and \
-           det1BB[2] == det2BB[2] and \
-           det1BB[3] == det2BB[3] and \
-           det1ImgSize[0] == det1ImgSize[0] and \
-           det2ImgSize[1] == det2ImgSize[1]:
-            return True
-        return False
-
-    @staticmethod
     def clone(boundingBox):
         absBB = boundingBox.getAbsoluteBoundingBox(format=BBFormat.XYWH)
-        # return (self._x,self._y,self._x2,self._y2)
         newBoundingBox = BoundingBox(
             boundingBox.getImageName(),
             boundingBox.getClassId(),

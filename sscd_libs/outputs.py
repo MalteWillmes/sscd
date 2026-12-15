@@ -62,7 +62,6 @@ def default_output_root():
 logger = logging.getLogger(__name__)
 
 
-# ------------------------------------------------------------------------------
 def output_root(override=None):
     """The output root: `override` if given, else $SSCD_OUTPUT_ROOT, else output_root from
     the settings file (sscd_libs/settings.py), else C:\\sscd_outputs (Windows) or ~/sscd_outputs."""
@@ -88,7 +87,6 @@ def _new_dir(parent, name=None):
     """Create parent/<YYYY-MM-DD_HHMM>[_<name>], adding -2, -3 ... if it already exists."""
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
     if name:
-        # keep names file-system friendly and readable: letters, digits, - and _
         clean = re.sub(r"[^\w\-]+", "-", name.strip()).strip("-_")
         if clean:
             stamp = f"{stamp}_{clean}"
@@ -103,8 +101,7 @@ def _new_dir(parent, name=None):
     raise RuntimeError(f"Could not create a new folder in {parent}")
 
 
-# files a launcher (the GUI) may already have put in a reserved run folder: its log, and a
-# stop request made while the run was still starting
+# files the GUI may have put in a reserved run folder
 LAUNCHER_FILES = {"console.log", "STOP"}
 
 
@@ -118,7 +115,6 @@ def _use_dir(path):
     return path
 
 
-# ------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class RunPaths:
     """Paths inside one run folder."""
@@ -165,7 +161,6 @@ class RunPaths:
     def overlays(self):
         return self.root / "overlays"
 
-    # work/: the images of each step, in the order of the pipeline
     @property
     def work(self):
         return self.root / "work"
@@ -238,7 +233,6 @@ class EvalPaths:
             d.mkdir(parents=True, exist_ok=True)
 
 
-# ------------------------------------------------------------------------------
 def new_run(root=None, name=None, run_dir=None):
     """Create the folder for a new sscd.py run (or use `run_dir`, which must be new/empty)."""
     _check_outside_repo(run_dir or output_root(root))  # before creating anything
@@ -303,7 +297,6 @@ def latest_run(root=None):
     return RunPaths(latest[3])
 
 
-# ------------------------------------------------------------------------------
 def code_version():
     """SSCD version and git commit of the code producing the results."""
     version = {"sscd": "unknown", "git_commit": None, "git_dirty": None}

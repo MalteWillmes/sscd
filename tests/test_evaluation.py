@@ -75,7 +75,6 @@ def test_annotation_without_boxes_and_missing_annotations(tmp_path):
     assert (out / "results" / "evaluation_results.txt").exists()
 
 
-
 def test_label_with_spaces_gives_a_clear_error(tmp_path):
     from sscd_libs.data_processing import pascal_to_evaltxt
 

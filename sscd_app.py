@@ -50,7 +50,6 @@ st.set_page_config(
     layout="centered",
 )
 
-# for later starts (start_sscd.bat/.sh do it before the app starts); see sscd_libs/app_icon.py
 install_favicon()
 
 STATUS_LABELS = {
@@ -62,7 +61,6 @@ STATUS_LABELS = {
     "stopped": "Stopped",
 }
 
-# --- settings -----------------------------------------------------------------
 try:
     settings = load_settings()
 except (OSError, ValueError) as err:
@@ -81,7 +79,6 @@ def shown_run():
     return run_dir if run_dir.is_dir() and run_dir.resolve().parent == RUNS_DIR.resolve() else None
 
 
-# --- header ---------------------------------------------------------------------
 st.title("Salmon Scale Circuli Detector")
 st.caption(f"Results are saved to `{ROOT}`")
 
@@ -98,7 +95,6 @@ if not weights_ok:
                      "`uv run python -m sscd_libs.fetch weights` in the SSCD folder.")
 
 
-# --- new run --------------------------------------------------------------------
 st.header("New run")
 
 if "img_dir" not in st.session_state:
@@ -107,7 +103,6 @@ if "img_dir" not in st.session_state:
 
 def _browse_start():
     current = Path(st.session_state.img_dir.strip().strip('"') or ".").expanduser()
-    # allowed first: input_dir_allowed checks without opening the path
     if st.session_state.img_dir.strip() and input_dir_allowed(current, settings) and current.is_dir():
         return Path(os.path.abspath(current))
     return browse_shortcuts(settings)[0]
@@ -172,7 +167,6 @@ with st.expander("Browse folders"):
             st.button(_place_label(place), key=f"place:{place}", on_click=_set_browse, args=(place,),
                       icon=":material/home:" if place == Path.home() else ":material/hard_drive:")
 
-    # the current path: each part opens that folder
     with st.container(horizontal=True, gap=None, vertical_alignment="center"):
         for i, part in enumerate(path_parts(browse, settings)):
             if i:
@@ -199,8 +193,7 @@ with st.expander("Browse folders"):
 
 @st.cache_data(ttl=60, show_spinner="Checking the folder...")
 def _check_folder(path, allowed_roots):
-    # cached briefly: the check reads parts of the image files (duplicate detection),
-    # which is slow on a network share if repeated on every click
+    # cached: the duplicate check reads the files, slow on a network share
     return check_input_dir(path, {**settings, "allowed_input_roots": list(allowed_roots)})
 
 
@@ -254,7 +247,6 @@ if st.button("Start run", type="primary", disabled=not can_start) and not _just_
     st.rerun()
 
 
-# --- the run shown in this tab ----------------------------------------------------
 def _show_warning(message):
     first, _, rest = message.partition("\n")
     st.warning(f"**{first.strip(' .')}**" + (f"\n\n```\n{rest.strip()}\n```" if rest.strip() else ""))
@@ -264,8 +256,7 @@ def _show_warning(message):
 def run_panel(run_dir):
     s = run_state(run_dir, ROOT)
     status = s["status"]
-    # when a run (or applying focus corrections) finishes, refresh the whole page, so the
-    # focus review below shows the new state
+    # a run or an apply finished: refresh the whole page
     job = manual_focus_state(run_dir)["state"]
     seen = st.session_state.setdefault("run_status_seen", {})
     previous, seen[run_dir.name] = seen.get(run_dir.name), (status, job)
@@ -294,7 +285,6 @@ def run_panel(run_dir):
     if s["input_dir"]:
         st.caption(f"Scale images: `{s['input_dir']}`")
 
-    # warnings (QC) and log lines are shown under the stage they come from; the others first
     names = {stage["name"] for stage in s["stages"]}
     by_stage = collections.defaultdict(list)
     for w in s["warnings"]:
@@ -302,7 +292,6 @@ def run_panel(run_dir):
     for message in by_stage[None]:
         _show_warning(message)
 
-    # progress per stage
     for stage in s["stages"]:
         done, total = stage.get("done", 0), stage.get("total", 0)
         text = f"{stage['label']}: {done} / {total}" if total else stage["label"]
@@ -315,7 +304,6 @@ def run_panel(run_dir):
             with st.expander(f"Log: {stage['label']}"):
                 st.code(log, language=None)
 
-    # summary
     counts = s["counts"]
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Images", counts.get("scales", "-"))
@@ -337,7 +325,6 @@ if run_dir is not None:
     focus_review_panel(run_dir)
 
 
-# --- recent runs ---------------------------------------------------------------
 @st.fragment(run_every="5s")
 def recent_runs_panel():
     runs = recent_runs(ROOT, n=10)

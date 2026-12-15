@@ -20,7 +20,6 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-# height / width of the images the focus detector was trained on
 TRAINING_ASPECT = 2748 / 3840
 
 
@@ -101,7 +100,6 @@ def retry_focus(scale_ids, scales_dir, work_dir, detect_focus, low_threshold, pr
         found["ymin"] = (found["ymin"] - dy).clip(lower=0).combine(h, min)
         found["ymax"] = (found["ymax"] - dy).clip(lower=0).combine(h, min)
         area = (found["xmax"] - found["xmin"]) * (found["ymax"] - found["ymin"])
-        # a box (mostly) in the padding is no focus of the scale
         found = found[area >= 0.5 * area_padded].copy()
         found["img_prop"] = (found["xmax"] - found["xmin"]) * (found["ymax"] - found["ymin"]) / (w * h)
         found["focus_method"] = "padded"

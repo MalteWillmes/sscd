@@ -16,19 +16,16 @@ uv run python overlay_detections.py --run_dir "<output root>/runs/2026-09-29_141
 Writes <run folder>/overlays/<scale>_overlay.jpg (re-running overwrites them).
 """
 
-# import built-in modules
 import argparse
 import json
 import logging
 
-# import local modules
 from sscd_libs.outputs import latest_run, open_run
 from sscd_libs.overlay import draw_run_overlays, read_results_csv
 
 logger = logging.getLogger(__name__)
 
 
-# ------------------------------------------------------------------------------
 def main():
     args_parser = argparse.ArgumentParser(
         description="Overlay circuli detections from an sscd.py run back onto the original scale images."
@@ -65,6 +62,5 @@ def main():
     logger.info("Overlays written to %s", run.overlays)
 
 
-# ------------------------------------------------------------------------------
 if __name__ == "__main__":
     main()

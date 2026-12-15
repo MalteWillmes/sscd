@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Wed Feb  3 23:07:34 2021
 
@@ -32,7 +31,6 @@ class Point(_Point):
         x = math.cos(angle) * (self.x - center.x) - math.sin(angle) * (self.y - center.y) + center.x
         y = math.sin(angle) * (self.x - center.x) + math.cos(angle) * (self.y - center.y) + center.y
         return Point(x, y)
-
 
 
 def getCenter(im):
@@ -77,7 +75,6 @@ def getRotatedRectanglePoints(angle, base_point, height, width):
     return tuple(base_point + pt for pt in (Point(0, 0), ur, lr, ll))
 
 
-
 def crop(im, base, angle, height, width):
     """Return a new, cropped image.
 
@@ -109,8 +106,5 @@ def _cropWithPoints(im, angle, points):
     rotated_expanded_points = [pt.recenter(crop_center, im3_center) for pt in rotated_points]
     im4 = im3.crop(roundint(getBounds(rotated_expanded_points)))
     return im4
-
-
-
 
 

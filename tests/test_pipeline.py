@@ -5,8 +5,6 @@ trained weights. Skipped when the weights are missing; run only these with
 """
 
 import json
-import subprocess
-import sys
 
 import pandas as pd
 import pytest
@@ -35,14 +33,8 @@ def test_circuli_detector_reproduces_2021_detections(tmp_path):
     assert (new.score - ref.score).abs().max() < 1e-4
 
 
-def test_full_run_of_the_example_scales(tmp_path):
-    run_dir = tmp_path / "run"
-    result = subprocess.run(
-        [sys.executable, str(REPO_DIR / "sscd.py"), "--img_dir", str(REPO_DIR / "data" / "example_scales"),
-         "--run_dir", str(run_dir), "--output_root", str(tmp_path), "--plot_dets", "False", "--overlays", "True"],
-        cwd=REPO_DIR, capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stderr[-2000:]
+def test_full_run_of_the_example_scales(example_run):
+    run_dir = example_run
 
     info = json.loads((run_dir / "run_info.json").read_text())
     assert info["status"] == "completed"
@@ -67,8 +59,8 @@ def test_full_run_of_the_example_scales(tmp_path):
     # warnings and log lines are tagged with the stage they belong to (shown under it in the GUI)
     no_focus = [w for w in progress["warnings"] if w["message"].startswith("No focus found")]
     assert [w["stage"] for w in no_focus] == ["focus_retry"]
-    from sscd_libs.jobs import stage_logs
-    logs = stage_logs(run_dir / "sscd.log")
+    from sscd_libs.jobs import split_stage_logs
+    logs = split_stage_logs((run_dir / "sscd.log").read_text(encoding="utf-8").splitlines(True))
     assert {"focus", "focus_retry", "transects", "circuli", "overlays"} <= set(logs)
     assert "Starting detection in 3 images" in logs["focus"]
     # scale outline and morphometrics (pixels)

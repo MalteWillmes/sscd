@@ -41,3 +41,19 @@ def output_root(tmp_path, monkeypatch):
 @pytest.fixture
 def example_scales():
     return REPO_DIR / "data" / "example_scales"
+
+
+@pytest.fixture(scope="session")
+def example_run(tmp_path_factory):
+    """One full sscd.py run on the example scales, shared by the slow tests (read only:
+    copy it to change it)."""
+    import subprocess
+
+    root = tmp_path_factory.mktemp("example")
+    run_dir = root / "runs" / "example"
+    result = subprocess.run(  # noqa: S603 - our own script
+        [sys.executable, str(REPO_DIR / "sscd.py"), "--img_dir", str(REPO_DIR / "data" / "example_scales"),
+         "--run_dir", str(run_dir), "--output_root", str(root), "--plot_dets", "False", "--overlays", "True"],
+        cwd=REPO_DIR, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-2000:]
+    return run_dir

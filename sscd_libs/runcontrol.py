@@ -28,7 +28,6 @@ STAGES = {
     "transects": "Extracting transects",
     "circuli": "Circuli detection",
     "overlays": "Drawing overlays",
-    # manual_focus.py apply: scales whose focus was set by hand after the run
     "manual_transects": "Manual focus: extracting transects",
     "manual_circuli": "Manual focus: circuli detection",
     "manual_overlays": "Manual focus: drawing overlays",
@@ -37,8 +36,7 @@ STAGES = {
 OPTIONAL_STAGES = ("focus_retry", "manual_transects", "manual_circuli", "manual_overlays")
 
 PROGRESS_FILE = "progress.json"
-# sscd.log lines carry the stage they were written in, e.g. "INFO (2026-10-07 14:02:11) [focus]: ...";
-# "-" outside the stages. The GUI shows each stage's lines under its progress bar.
+# each sscd.log line carries its stage ("-" outside the stages)
 LOG_FORMAT = "%(levelname)s (%(asctime)s) [%(sscd_stage)s]: %(message)s"
 LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
 
@@ -56,7 +54,6 @@ class StopRequested(Exception):  # noqa: N818 - reads naturally as "raise StopRe
     """Raised inside the pipeline when a stop was requested for the run."""
 
 
-# ------------------------------------------------------------------------------
 def read_json(path):
     """Read a JSON file, or None if missing/unreadable (e.g. while being replaced)."""
     try:
@@ -70,7 +67,6 @@ def request_stop(run_dir):
     (Path(run_dir) / STOP_FILE).write_text(datetime.now().isoformat(timespec="seconds"))
 
 
-# ------------------------------------------------------------------------------
 class _WarningCollector(logging.Handler):
     """Collects WARNING+ log records (SSCD's QC warnings) for progress.json."""
 
@@ -123,7 +119,6 @@ class RunControl:
         control.warnings = previous.get("warnings") or info.get("warnings") or []
         return control
 
-    # --- reporting ------------------------------------------------------------
     def save(self, force=True):
         now = time.monotonic()
         if not force and now - self._last_save < 0.5:
@@ -132,8 +127,7 @@ class RunControl:
         try:
             self._write()
         except OSError:
-            # progress reporting is best-effort: never fail a run over it (the next
-            # update writes the file again)
+            # best-effort: never fail a run over it
             pass
 
     def _write(self):
@@ -186,7 +180,6 @@ class RunControl:
             self.advance(done)
         return callback
 
-    # --- stopping -------------------------------------------------------------
     def stop_requested(self):
         return (self.run_dir / STOP_FILE).exists()
 
@@ -195,7 +188,6 @@ class RunControl:
             raise StopRequested("Run stopped on request")
 
 
-# ------------------------------------------------------------------------------
 def _unlock(fh):
     try:
         if sys.platform == "win32":
@@ -246,7 +238,6 @@ class RunSlot:
             path = self.dir / f"slot-{i}.lock"
             fh = open(path, "a+", encoding="utf-8")  # noqa: SIM115 - kept open while holding the lock
             if _try_lock(fh):
-                # record who holds it (informative only; the lock itself is the truth)
                 with open(self.dir / f"slot-{i}.owner", "w", encoding="utf-8") as owner:
                     owner.write(f"{os.getpid()}\n{run_dir}\n{socket.gethostname()}\n")
                 self.fh, self.index = fh, i

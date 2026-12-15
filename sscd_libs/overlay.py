@@ -22,7 +22,6 @@ TRANSECT_COLOURS = [
 FOCUS_COLOUR = (255, 215, 0)
 
 
-# ------------------------------------------------------------------------------
 def split_transect_ids(transect_ids):
     """Series of '<scale id>_<angle>' -> (scale ids, angles in degrees).
     The scale id may itself contain '_'."""
@@ -55,13 +54,11 @@ def circuli_on_scale(circuli, focus_by_scale):
         x, y = transect_to_image(geom, rows["x_center"], rows["y_center"])
         out.loc[rows.index, "x_px"] = x.round(2)
         out.loc[rows.index, "y_px"] = y.round(2)
-    # the transect starts on the line through the focus centre (perpendicular to
-    # it), so distance along the transect == distance from the focus
+    # the transect starts at the focus centre: distance along it = distance from the focus
     out["dist_from_focus_px"] = out["x_center"]
     return out
 
 
-# ------------------------------------------------------------------------------
 OUTLINE_COLOUR, OUTLINE_EDGE = (255, 255, 255), (20, 20, 20)   # white with a dark edge
 
 
@@ -87,7 +84,6 @@ def draw_overlay(scale_img, focus_bbox, angles, circuli, out_path, label_every=0
     width, height = im.size
     draw = ImageDraw.Draw(im)
 
-    # line widths and text size relative to the image size
     tick_width = max(2, round(max(width, height) / 1300))
     outline_width = max(1, tick_width // 2)
     font = ImageFont.load_default(size=max(12, round(max(width, height) / 110)))
@@ -125,7 +121,6 @@ def draw_overlay(scale_img, focus_bbox, angles, circuli, out_path, label_every=0
                 tx, ty = transect_to_image(geom, det.dist_from_focus_px, -geom.width * 0.6)
                 draw.text((tx, ty), str(det.circulus_nr), fill=colour, font=font, anchor="mm", **halo)
 
-    # focus box on top
     draw.rectangle(
         [focus_bbox["xmin"], focus_bbox["ymin"], focus_bbox["xmax"], focus_bbox["ymax"]],
         outline=FOCUS_COLOUR, width=tick_width,
@@ -144,7 +139,6 @@ def read_results_csv(path):
     return pd.read_csv(path, dtype={"scale_id": str, "transect_id": str, "img_id": str})
 
 
-# ------------------------------------------------------------------------------
 _originals = {}  # input dir -> {scale id: original image path}
 
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Fri Jan 22 19:42:58 2021
 
@@ -8,14 +7,12 @@ Purpose: Module with core worker functions for the detection process
 
 """
 
-# import standard libraries
 import os
 import glob
 import logging
 from pathlib import Path
 
 
-# import installed/3rd-party modules
 from PIL import Image
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
@@ -23,10 +20,7 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
-# Quieten TensorFlow's start-up noise: C++ INFO lines (CPU feature notices) and
-# Python-side notices such as "GPU support is not available on native Windows"
-# or Keras-internal deprecations. Warnings and errors from TensorFlow's C++
-# core still show. Set TF_CPP_MIN_LOG_LEVEL=0 to see everything.
+# quieten TensorFlow's start-up notices (TF_CPP_MIN_LOG_LEVEL=0 shows everything)
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "1")
 import tensorflow as tf  # noqa: E402 - must come after the log-level setting
 
@@ -34,9 +28,7 @@ if os.environ["TF_CPP_MIN_LOG_LEVEL"] != "0":
     tf.get_logger().setLevel("ERROR")
 
 
-# import local modules
 from yolov3_tf2.models import YoloV3
-from yolov3_tf2.dataset import transform_images
 from yolov3_tf2.utils import load_keras2_checkpoint
 
 from sscd_libs.helpers import unpack_for_string
@@ -45,7 +37,6 @@ from sscd_libs.helpers import unpack_for_string
 logger = logging.getLogger(__name__)
 
 
-# ------------------------------------------------------------------------------
 def detections_as_df(detections_tf, img_orig_wh, img_id, class_names):
     """
     Combines the objects returned from the prediction step into a pandas DataFrame
@@ -73,45 +64,35 @@ def detections_as_df(detections_tf, img_orig_wh, img_id, class_names):
 
     boxes, scores, classes, nums = detections_tf
 
-    # drop empty elements in arrays
     boxes, scores, classes, nums = boxes[0], scores[0], classes[0], nums[0]
     boxes, scores, classes = boxes[:nums], scores[:nums], classes[:nums]
 
-    # convert classes index as integer
     classes = tf.cast(classes, tf.int16)
-    # get classes names
     class_names = [class_names[i] for i in classes]
 
-    # Convert bounding boxes limits from relative to absolute
     boxes_abs = boxes * np.tile(img_orig_wh, 2)
     # to whole pixels (truncated, as in the original implementation)
     boxes_abs = tf.cast(boxes_abs, tf.int32).numpy()
 
-    # Convert from tensors to dataframe
     id_classes_scores = pd.DataFrame(
         {"img_id": img_id, "class_name": class_names, "score": scores}
     )
     boxes_df = pd.DataFrame(boxes_abs, columns=["xmin", "ymin", "xmax", "ymax"])
 
-    # Concatenate into a single dataframe
     detections_df = pd.concat([id_classes_scores, boxes_df], axis=1)
 
-    # add the proportion of image covered by each detection, if any present
     det_areas = (detections_df.xmax - detections_df.xmin) * (
         detections_df.ymax - detections_df.ymin
     )
     detections_df["img_prop"] = det_areas / (img_orig_wh[0] * img_orig_wh[1])
 
-    # calculate xcentre, sort data by it, and drop it, for consistency with previous version
     detections_df = detections_df.assign(xcentre=lambda x: (x.xmax + x.xmin) / 2)
     detections_df.sort_values(by=["xcentre"], inplace=True, ignore_index=True)
     detections_df.drop("xcentre", axis=1, inplace=True)
 
-    # Add detection incremental counter
     detections_df.insert(loc=1, column="detection_nr", value=detections_df.index + 1)
 
-    # return DF with img_id and nans for remaining elements - usefull for keeping
-    # record of images with no detections
+    # an image without detections: one row with only its img_id
     if len(detections_df) == 0:
         det_colnames = detections_df.columns.tolist()
         no_dets_fill = [img_id] + [np.nan] * (len(det_colnames) - 1)
@@ -120,7 +101,6 @@ def detections_as_df(detections_tf, img_orig_wh, img_id, class_names):
     return detections_df
 
 
-# ------------------------------------------------------------------------------
 def plot_detections(
     img,
     dets,
@@ -183,7 +163,6 @@ def plot_detections(
     if draw_ann and anns is None:
         raise ValueError("Missing annotations data to plot against detections")
 
-    # calculate centers, widths & heights of detections
     dets = dets.assign(
         xcentre=lambda x: (x.xmax + x.xmin) / 2,
         ycentre=lambda x: (x.ymax + x.ymin) / 2,
@@ -194,20 +173,16 @@ def plot_detections(
     # left to right by box centre - the order of detection_nr (circulus_nr in circuli.csv)
     dets.sort_values(by=["xcentre"], inplace=True, ignore_index=True, kind="stable")
 
-    # Option to automatically set size of figure plot based on size of original image
     if fig_w is None or fig_h is None:
         fig_w = min(img.shape[1] * 0.15, 100)
         fig_h = min(img.shape[0] * 0.15, 100)
 
-    # Create figure and axes
     fig = plt.figure(figsize=(fig_w, fig_h))
 
-    # set subplot for image with detections
     ax0 = fig.add_subplot(3, 1, 3)
     ax0.imshow(img)
     ax0.axis("off")
 
-    # draw bounding boxes, centers and confidence score of each detection
     for index, row in dets.iterrows():
         det_centre = (row["xcentre"], row["ycentre"])
 
@@ -248,11 +223,8 @@ def plot_detections(
                 ha="center",
                 va="bottom",
             )
-        # end of loop
 
-    # Plot annotations
     if draw_ann:
-        # calculate centers, widths & heights of annotations
         anns = anns.assign(
             xcentre=lambda x: (x.xmax + x.xmin) / 2,
             ycentre=lambda x: (x.ymax + x.ymin) / 2,
@@ -260,10 +232,8 @@ def plot_detections(
             height=lambda x: x.ymax - x.ymin,
         )
 
-        # sort output by xmin to plot annotations counters in left-to-right order
         anns.sort_values(by=["xmin"], inplace=True, ignore_index=True)
 
-        # First, generate and store bbox elements in lists
         ann_bbxs_centres = []
         ann_bbxs_rects = []
         ann_bbxs_dots = []
@@ -287,16 +257,12 @@ def plot_detections(
             ann_bbxs_dots.append(
                 patches.Circle(xy=ann_bbx_centre, radius=0.5, color="limegreen")
             )
-            # end of loop
 
-        # Secondly, add annotations bounding boxes in separate subplot or add them to first plot
         if anns_sepPlot:
-            # add subplot for the reference image
             ax1 = fig.add_subplot(3, 1, 2, sharex=ax0)
             ax1.imshow(img)
             ax1.axis("off")
 
-            # add subplot for the annotations image
             ax2 = fig.add_subplot(3, 1, 1, sharex=ax0)
             ax2.imshow(img)
             ax2.axis("off")
@@ -335,7 +301,6 @@ def plot_detections(
     plt.close(fig)
 
 
-# ------------------------------------------------------------------------------
 def write_detections_per_img(x, det_subdir):
     """
     Write detections in each image in separate files
@@ -353,17 +318,15 @@ def write_detections_per_img(x, det_subdir):
 
     """
 
-    # construct filepath as txt file
     det_filepath = os.path.join(det_subdir, x.img_id.iloc[0] + ".txt")
 
-    # without the image ID column; an image without detections gets an empty file
+    # an image without detections gets an empty file
     out = x.dropna(subset=["score"]).drop("img_id", axis=1)
     out.to_csv(det_filepath, header=False, index=False, sep=" ", mode="w")
 
     return 0
 
 
-# ------------------------------------------------------------------------------
 def detect(
     img_dir,
     weights,
@@ -424,12 +387,10 @@ def detect(
     if plot_dir:
         os.makedirs(plot_dir, exist_ok=True)
 
-    # --- prepare GPU infrastructure (if present)
     physical_devices = tf.config.experimental.list_physical_devices("GPU")
     for physical_device in physical_devices:
         tf.config.experimental.set_memory_growth(physical_device, True)
 
-    # --- setting up yoloV3's model structure
     yolo = YoloV3(
         width=input_width,
         height=input_height,
@@ -438,61 +399,42 @@ def detect(
         yolo_score_threshold=yolo_score_threshold,
     )
 
-    # --- load weights
-    # Keras 3 (TF 2.16+) can't load these Keras 2 checkpoints via load_weights(),
-    # and tf.train.Checkpoint(...).expect_partial() silently restores nothing.
     n_vars = load_keras2_checkpoint(yolo, weights)
     logger.info(f"weights loaded ({n_vars} variables)")
 
-    # Run the model as a compiled graph: Keras 3 eager calls keep every
-    # intermediate activation alive until the forward pass ends (~5.6 GiB peak
-    # for the 1376x1376 focus model vs ~1 GiB as a tf.function; same output).
-    # Input size is fixed per detect() call, so this traces only once.
+    # as a graph: eager Keras 3 keeps all activations (~5.6 GiB vs ~1 GiB for the focus model)
     predict = tf.function(lambda x: yolo(x, training=False))
 
-    # --- load object classes
     class_names = Path(classes_file).read_text(encoding="utf-8").split()
     logger.info("classes loaded")
 
-    # --- get image filepaths
     img_filepaths = sorted(glob.glob(os.path.join(glob.escape(img_dir), "*.jpg")))
 
     logger.info("Starting detection in %d images", len(img_filepaths))
 
-    # per-image detection frames, concatenated once after the loop
     img_detections_dfs = []
     no_detections_img_id = []
 
     for i, img_filepath in enumerate(tqdm(img_filepaths, ascii=True, ncols=120), 1):
-        # read-in original img as a tensor
         img_orig = tf.image.decode_image(tf.io.read_file(img_filepath), channels=3)
 
-        # get original image dimensions (width x height)
         img_orig_wh = np.flip(img_orig.shape[0:2].as_list())
 
-        # get image ID
         img_id = Path(img_filepath).stem
 
-        # Image pre-processing for yoloV3 model
         img = tf.expand_dims(img_orig, 0)
-        img = transform_images(img, input_height, input_width)
+        img = tf.image.resize(img, (input_height, input_width)) / 255
 
-        # Predict in image
         img_detections_tf = predict(img)
 
-        # Convert detection data to dataframe
         img_detections_df = detections_as_df(
             img_detections_tf, img_orig_wh, img_id, class_names
         )
 
-        # keep for overall dataset
         img_detections_dfs.append(img_detections_df)
 
-        # drop rows with nan (i.e. return empty DF if no detections found),
-        # which is essential for ploting
         img_detections_df = img_detections_df.dropna(subset=["score"])
 
-        # if requested, and if detections present, plot images with detections
         if plot_dir and img_detections_df.shape[0] > 0:
             plot_detections(
                 img_orig,
@@ -503,8 +445,6 @@ def detect(
                 fig_h=fig_h,
             )
 
-        # if no detections in image, save it straight away for visual check
-        # (rather than holding every such image in memory until the end)
         if img_detections_df.shape[0] == 0:
             no_detections_img_id.append(img_id)
         if img_detections_df.shape[0] == 0 and no_det_dir:
@@ -517,12 +457,8 @@ def detect(
         if progress:
             progress(i, len(img_filepaths))
 
-    ## end of loop
 
-    # ignore_index: a unique index keeps later groupby/assign steps aligned.
-    # Images without detections contribute only their img_id (the other columns
-    # come out empty), rather than an all-NaN row: concatenating all-NA frames is
-    # deprecated in pandas and would change column dtypes in future versions.
+    # (images without detections: only their img_id - pandas deprecates all-NA frames in concat)
     has_dets = [df["score"].notna().any() for df in img_detections_dfs]
     if any(has_dets):
         columns = img_detections_dfs[has_dets.index(True)].columns
@@ -537,7 +473,6 @@ def detect(
     else:
         all_detections = pd.DataFrame()
 
-    # Reporting images with no detections
     if report_no_detections and len(no_detections_img_id) > 0:
         logger.warning(
             f"Failed to detect {unpack_for_string(class_names)} in {len(no_detections_img_id)} "
@@ -545,7 +480,6 @@ def detect(
             f"\n\n\tImage(s) with no detections saved to {no_det_dir}\n\n"
         )
 
-    # option to save detections separately for each image id
     if per_image_dir:
         os.makedirs(per_image_dir, exist_ok=True)
         for _, img_dets in all_detections.groupby("img_id"):

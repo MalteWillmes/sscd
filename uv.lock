@@ -1035,7 +1035,6 @@ name = "sscd"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "absl-py" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "opencv-python-headless" },
@@ -1060,7 +1059,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "absl-py", specifier = ">=1.0.0,<2.0.0" },
     { name = "matplotlib", specifier = ">=3.8.0,<4.0.0" },
     { name = "numpy", specifier = ">=1.24.3,<2.0.0" },
     { name = "opencv-python-headless", specifier = ">=4.8.1.78,<5.0.0" },

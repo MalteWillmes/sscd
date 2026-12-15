@@ -34,8 +34,7 @@ from sscd_libs.runcontrol import read_json
 COLUMNS = ["scale_id", "decision", "x_px", "y_px", "note", "decided", "applied"]
 DECISIONS = ("focus", "no_focus")
 MANUAL = "manual"
-# focus box side as a fraction of the image width, if the run has no detected focus
-# to take the size from (example scales: ~50 x 60 px on 3840 x 2748 px)
+# focus box side / image width if the run detected no focus (example scales: ~50 px / 3840)
 FALLBACK_BOX_FRACTION = 0.014
 
 
@@ -43,7 +42,6 @@ def _now():
     return datetime.now().isoformat(timespec="seconds")
 
 
-# --- the corrections file -----------------------------------------------------
 def read_corrections(paths):
     """The run's focus corrections (empty table if there are none yet)."""
     if not paths.focus_corrections.exists():
@@ -106,7 +104,6 @@ def pending(paths):
     return df[~df.apply(lambda r: _applied(r.to_dict()), axis=1)] if len(df) else df
 
 
-# --- which scales to review ---------------------------------------------------
 def review_queue(paths):
     """
     The scales of the run where SSCD found no focus, in the order of the run, each with
@@ -116,7 +113,7 @@ def review_queue(paths):
     if not paths.summary_csv.exists():
         return []
     summary = pd.read_csv(paths.summary_csv, dtype={"scale_id": str, "focus_method": str})
-    # (focus_method: not in runs made before the second focus pass)
+    # (no focus_method in runs made before the second focus pass)
     summary = summary.reindex(columns=[*summary.columns.drop("focus_method", errors="ignore"), "focus_method"])
     missed = summary[(~summary["focus_found"].astype(bool)) | (summary["focus_method"] == MANUAL)]
     decisions = {r["scale_id"]: r for r in read_corrections(paths).to_dict("records")}
@@ -130,7 +127,6 @@ def review_queue(paths):
     return queue
 
 
-# --- the focus box --------------------------------------------------------------
 def focus_box_size(paths, image_width=None):
     """
     (width, height) of a manual focus box: the median size of the focus boxes the
@@ -164,7 +160,6 @@ def manual_focus_rows(decisions, box_size):
     return pd.DataFrame(rows)
 
 
-# --- scale images -----------------------------------------------------------------
 def scale_jpg(paths, input_dir, scale_id):
     """The run's 8-bit jpeg copy of a scale (work/scales), recreated from the original
     input image if work/ was deleted."""
@@ -179,7 +174,6 @@ def scale_jpg(paths, input_dir, scale_id):
     return jpg
 
 
-# --- training export ----------------------------------------------------------------
 def _voc_xml(filename, size, box, label="focus"):
     w, h = size
     ann = ET.Element("annotation")
@@ -212,7 +206,6 @@ def export_annotations(paths, input_dir, include_detected=False):
     """
     final = paths.root / "annotations" / "focus"
     final.parent.mkdir(parents=True, exist_ok=True)
-    # written to a new folder first, which then replaces an earlier export
     out = Path(tempfile.mkdtemp(dir=final.parent, prefix=".focus-"))
     (out / "images").mkdir()
     (out / "xml").mkdir()
@@ -241,8 +234,7 @@ def export_annotations(paths, input_dir, include_detected=False):
                          "xmin": int(box[0]), "ymin": int(box[1]), "xmax": int(box[2]), "ymax": int(box[3])})
     pd.DataFrame(manifest, columns=["scale_id", "source", "focus_method", "xmin", "ymin", "xmax", "ymax"]
                  ).to_csv(out / "manifest.csv", index=False)
-    # swap in the new export: the old one is first renamed (fails as a whole if one of its
-    # files is open), so a failure never leaves it half deleted
+    # renaming the old export first fails as a whole if one of its files is open
     old = final.with_name(f".focus-old-{out.name}")
     try:
         if final.exists():

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Fri Feb 26 18:13:27 2021
 
@@ -25,8 +24,6 @@ REPO_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 
 
-
-# ------------------------------------------------------------------------------
 def _strtobool(val):
     """Convert a string representation of truth to True or False."""
     val = val.lower()
@@ -38,7 +35,6 @@ def _strtobool(val):
         raise ValueError(f"Invalid truth value {val!r}")
 
 
-# ------------------------------------------------------------------------------
 def boolean_string(s):
     """Command-line boolean: True/False (also true/false, yes/no, 1/0)."""
     try:
@@ -47,7 +43,6 @@ def boolean_string(s):
         raise argparse.ArgumentTypeError(f"expected True or False, got {s!r}") from None
 
 
-# ------------------------------------------------------------------------------
 def clean_output_dir(dir_path):
     if os.path.exists(dir_path):
         try:
@@ -56,7 +51,6 @@ def clean_output_dir(dir_path):
             logger.warning("Could not delete %s: %s", dir_path, e.strerror)
 
 
-# ------------------------------------------------------------------------------
 def replace_file(src, dst, attempts=40):
     """os.replace with retries: on Windows it fails while another process (e.g. the GUI)
     has `dst` open for reading, which only lasts milliseconds."""
@@ -88,7 +82,6 @@ def write_json_atomic(path, data):
     write_text_atomic(path, json.dumps(data, indent=2, default=str))
 
 
-# ------------------------------------------------------------------------------
 def unpack_for_string(s, sep="\n\t"):
     """
     Little utility function to unpack list elements for use in logging messages
@@ -96,7 +89,6 @@ def unpack_for_string(s, sep="\n\t"):
     return sep.join(str(x) for x in s)
 
 
-# ------------------------------------------------------------------------------
 def download_url(url, save_filepath, chunk_size=8192):
     """
     Download a file from a URL to a local path, with a progress bar.
@@ -119,7 +111,6 @@ def download_url(url, save_filepath, chunk_size=8192):
     requests.HTTPError
         If the server returns a non-2xx HTTP status code.
     """
-    # timeout (seconds) applies to connecting and to each read, not the whole download
     with requests.get(url, stream=True, timeout=60) as r:
         _save_response(r, url, save_filepath, chunk_size)
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Mon Jan 18 19:45:28 2021
 
@@ -8,7 +7,6 @@ Module for utility functions dealing with data/image preparation and processing
 
 """
 
-# import standard libraries
 import os
 from pathlib import Path
 import collections
@@ -17,7 +15,6 @@ import concurrent.futures
 import logging
 import math
 
-# import installed packages/libraries
 from PIL import Image
 from tqdm import tqdm
 import numpy as np
@@ -25,15 +22,12 @@ from xml.etree import ElementTree
 import pandas as pd
 
 
-# import local modules
 from tools.diagonal_crop import crop
 
 
 logger = logging.getLogger(__name__)
 
 
-# ------------------------------------------------------------------------------
-# accepted input image types (matched case-insensitively)
 IMAGE_EXTENSIONS = (".tif", ".tiff", ".jpg", ".jpeg")
 
 
@@ -100,11 +94,8 @@ def tiff_to_jpg(tiff_input_filepath, jpg_output_filepath, bits=None):
             logger.warning("%s has %d pages/frames - only the first is used",
                            Path(tiff_input_filepath).name, im.n_frames)
         to_8bit_rgb(im, bits).save(jpg_output_filepath, 'JPEG', quality=95)
-    
-    
-    
-    
-# ------------------------------------------------------------------------------
+
+
 def list_input_images(input_imgs_dir):
     """
     Scale image files in a directory (.tif/.tiff/.jpg/.jpeg, any case), sorted.
@@ -112,8 +103,7 @@ def list_input_images(input_imgs_dir):
     Raises FileNotFoundError if there are none, and ValueError if two share a
     file name (ignoring extension), as they would overwrite each other's results.
     """
-    # extension matched case-insensitively, without glob, so directory names
-    # containing [ ] etc. work too
+    # not glob: folder names may contain [ ]
     img_input_fpaths = sorted(
         str(p) for p in Path(input_imgs_dir).iterdir()
         if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
@@ -130,7 +120,6 @@ def list_input_images(input_imgs_dir):
     return img_input_fpaths
 
 
-# ------------------------------------------------------------------------------
 def find_duplicate_images(img_filepaths):
     """
     Groups of image files with identical content (e.g. 'scale.tif' and 'scale (1).tif'
@@ -165,7 +154,6 @@ def find_duplicate_images(img_filepaths):
     return [sorted(g) for g in duplicates]
 
 
-# ------------------------------------------------------------------------------
 def images_tiff_to_jpeg(input_imgs_dir, output_imgs_dir, progress=None):
     """
     Convert the scale images of a directory (.tif/.tiff/.jpg/.jpeg, any case) to
@@ -194,9 +182,7 @@ def images_tiff_to_jpeg(input_imgs_dir, output_imgs_dir, progress=None):
             Path(dst).unlink(missing_ok=True)
             return src
 
-    # convert images in parallel with a few threads (Pillow releases the GIL
-    # while decoding/encoding). A process pool re-imports sscd.py - and with it
-    # TensorFlow - in every worker on Windows, multiplying memory use.
+    # threads, not processes: a process pool re-imports TensorFlow in every worker on Windows
     max_workers = min(4, os.cpu_count() or 1)
     failed = []
     logger.info("Converting %d images to jpeg format", len(img_input_fpaths))
@@ -210,23 +196,21 @@ def images_tiff_to_jpeg(input_imgs_dir, output_imgs_dir, progress=None):
     return failed, bits
 
 
-# ------------------------------------------------------------------------------
 def pol2cart(radius, phi):
     x = radius * np.cos(phi)
     y = radius * np.sin(phi)
-    
+
     return [x, y]
 
 
-# ------------------------------------------------------------------------------
 def get_transect_base_coords(focus_centre, transect_rad, transect_width):
-     
+
     """
     Compute the coordinates of the transect's base point, defined as the upper left point of the 
     area to be cropped before rotation. 
     Approached using a polar-to-cartesian system conversion, using the focus centre as the pole, 
     as the base's angle and distance to the focus centre are always known
-    
+
     Args
     ----
         focus_centre: tuple
@@ -235,32 +219,24 @@ def get_transect_base_coords(focus_centre, transect_rad, transect_width):
             Angle of the transect relative to image's horizontal line, in radians     
         transect_width: float
             Width of the transect, in pixels
-        
+
     Returns
     -------
         A tuple with the (x,y) coordinate of the transect's base point 
-    
+
     """
-    
-    # Get polar coordinates
-    # get angle (radians) of base point in the polar plane - always perpendicular to transect angle
-    # Note: need to work with inverted angles as the y-axis for images is inverted 
-    # (i.e. coord (0,0) is at the top left of image)
+
+    # perpendicular to the transect; angles inverted because image y points down
     base_rad = (2*math.pi - transect_rad) - math.pi/2
-    # get radial distance of base point = distance to focus center, known to be half of the transect width
     base_radius = transect_width/2
-    
-    # Convert to cartesian coords (relative to the pole)
+
     base_xy_0 = pol2cart(base_radius, base_rad)
-    
-    # Project coords in the image's coordinate space
+
     base_xy = (focus_centre[0] + base_xy_0[0], focus_centre[1] + base_xy_0[1])
-    
+
     return base_xy
 
 
-
-# ------------------------------------------------------------------------------
 def line_x_rectangle(a, b, x_min, y_min, x_max, y_max):
     """
     The two points where the line y = a*x + b crosses the edges of a rectangle it
@@ -270,15 +246,13 @@ def line_x_rectangle(a, b, x_min, y_min, x_max, y_max):
     lies inside the image. (If it passes exactly through two opposite corners, the
     duplicated corner points sort next to each other and the result is still right.)
     """
-    # intersections with the lines x = x_min, x = x_max, y = y_min, y = y_max; the two
-    # in the middle (sorted by x) are those on the rectangle's border
+    # of the crossings with x = x_min/x_max and y = y_min/y_max, the middle two lie on the border
     p1, p2 = (x_min, a * x_min + b), (x_max, a * x_max + b)
     p3, p4 = ((y_min - b) / a, y_min), ((y_max - b) / a, y_max)
     p1, p2, p3, p4 = sorted([p1, p2, p3, p4])
     return p2, p3
 
 
-# ------------------------------------------------------------------------------
 def get_transect_length(focus_centre, transect_rad, im_width, im_height):
     """
     Length (pixels) of the transect from the focus centre to the image border, along
@@ -292,7 +266,6 @@ def get_transect_length(focus_centre, transect_rad, im_width, im_height):
     trans_slope = math.tan(2*math.pi - transect_rad)
     trans_yint = (focus_centre[1] - trans_slope*focus_centre[0])
 
-    # the two points where the transect's line crosses the image border, left to right
     if trans_slope == 0:
         trans_x_img = ((0,trans_yint), (im_width,trans_yint))
     else:
@@ -305,7 +278,6 @@ def get_transect_length(focus_centre, transect_rad, im_width, im_height):
         y_max = im_height
         )
 
-    # the left one if the transect points left (2nd or 3rd quadrant), else the right one
     if 1/2*math.pi <= transect_rad < 3/2*math.pi:
         trans_int = trans_x_img[0]
     else:
@@ -316,7 +288,6 @@ def get_transect_length(focus_centre, transect_rad, im_width, im_height):
     return math.sqrt(trans_adj_lt**2 + trans_opp_lt**2)
 
 
-# ------------------------------------------------------------------------------
 TransectGeometry = collections.namedtuple("TransectGeometry", ["base", "angle_rad", "width", "length"])
 
 
@@ -368,58 +339,49 @@ def transect_to_image(geom, u, v):
     return x, y
 
 
-
-
-# ------------------------------------------------------------------------------
 def get_transects(focus_bbox, transect_degrees, img_filepath, output_dir):
     """
     Extract, and store, images of radial transects off the scale's focus
-    
+
     Args:
     -----
         focus_bbox: dict
             focus bounding box limits (absolute measurements)
-        
+
         transect_degrees: list
             Transect's radial angle(s) (in degrees)
-        
+
         img_filepath: str
             path to scale image
-            
+
         output_dir: str
             path to folder where transect images will be stored
-        
+
     Returns:
     --------
         empty (saves images to output_dir)
-        
+
     """
-    
+
     im = Image.open(img_filepath)
     im.load()  # read pixels now so the file handle can be closed
     im_width, im_height = im.size
     img_id = Path(img_filepath).stem
-    
+
     for angle_deg in transect_degrees:     
-        
+
         geom = transect_geometry(focus_bbox, angle_deg, im_width, im_height)
         if geom.length < 1:
-            # focus sits on the image border in this direction: nothing to crop
             logger.warning("Skipping transect %s_%s: focus lies on the image border", img_id, angle_deg)
             continue
         if geom.width < 1:
-            # a focus box less than 2 pixels wide or high: no transect width
             logger.warning("Skipping transect %s_%s: the focus box is too small", img_id, angle_deg)
             continue
         cropped_im = crop(im, geom.base, geom.angle_rad, geom.width, geom.length)
         transect_outfile = os.path.join(output_dir, img_id + f'_{angle_deg}.jpg')
         cropped_im.save(transect_outfile, 'JPEG')
-         
 
 
-
-
-# ------------------------------------------------------------------------------
 def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
     """
     Convert the Pascal VOC annotation file <ann_dir>/<ann_id>.xml to the evaluator's
@@ -428,15 +390,13 @@ def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
     """
 
     ann_filepath = os.path.join(ann_dir, ann_id + ".xml")
-    
-    # list of bounding box annotations to eventually write to txt
+
     bboxes = []
-    
-    # load the contents of the annotations file into an ElementTree
+
     tree = ElementTree.parse(ann_filepath)  # noqa: S314 - the user's own local annotation files
-    
+
     for obj in tree.iter("object"):
-        
+
         label = (obj.find("name").text or "").strip()
         if not label or any(c.isspace() for c in label):
             raise ValueError(f"{ann_filepath}: label {label!r} - labels must be single words matching "
@@ -446,8 +406,7 @@ def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
         bbox_min_y = int(float(bndbox.find("ymin").text))
         bbox_max_x = int(float(bndbox.find("xmax").text))
         bbox_max_y = int(float(bndbox.find("ymax").text))
-                
-        # include this box in the list we'll return
+
         box = {
             "label": label,
             "xmin": bbox_min_x,
@@ -455,12 +414,11 @@ def pascal_to_evaltxt(ann_dir, ann_id, out_dir):
             "xmax": bbox_max_x,
             "ymax": bbox_max_y,
             }
-        
+
         bboxes.append(box)
-        
+
     bboxes_df = pd.DataFrame(bboxes, columns=["label", "xmin", "ymin", "xmax", "ymax"])
-    # sort annotation boxes by xmin (i.e. from left to right)
     bboxes_df.sort_values(by=['xmin'], inplace = True, ignore_index=True)
-    
+
     txt_filepath = os.path.join(out_dir, ann_id + ".txt")
     bboxes_df.to_csv(txt_filepath, header = False, sep = ' ', index=False)

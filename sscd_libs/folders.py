@@ -14,8 +14,7 @@ from sscd_libs.data_processing import IMAGE_EXTENSIONS
 from sscd_libs.runcontrol import read_json
 from sscd_libs.settings import input_dir_allowed
 
-# the folder dialog runs in its own process: Tk must own the main thread, which
-# Streamlit's script thread is not
+# own process: Tk needs the main thread
 _DIALOG_SCRIPT = """
 import sys, tkinter
 from tkinter import filedialog

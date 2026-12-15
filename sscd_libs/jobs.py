@@ -34,16 +34,13 @@ from sscd_libs.settings import input_dir_allowed
 
 # a queued run refreshes progress.json every few seconds; older means it died
 QUEUED_HEARTBEAT_S = 60
-# a starting run has written nothing yet (Python and TensorFlow are loading, which can
-# take minutes on a busy or virus-scanned machine); after this long it has failed
+# a starting run writes nothing while TensorFlow loads (minutes on a busy machine)
 STARTING_TIMEOUT_S = 180
-# after a stop request, a run normally ends within seconds (between two images);
-# if it is still alive after this long, it is terminated
+# a run ignoring a stop request this long is terminated
 STOP_GRACE_S = 60
 FINISHED = ("completed", "failed", "stopped")
 
 
-# ------------------------------------------------------------------------------
 def check_input_dir(path, settings):
     """
     Validate a scale-image folder. Returns a dict with ok (bool), message and,
@@ -69,7 +66,7 @@ def check_input_dir(path, settings):
         duplicates = [[Path(f).name for f in group] for group in find_duplicate_images(images)]
     except OSError:
         duplicates = []
-    # absolute, not resolved: a mapped drive or DFS path stays as the user knows it
+    # absolute, not resolved: keeps mapped drives and DFS paths as typed
     return {"ok": True, "path": os.path.abspath(p), "n_images": len(images), "by_ext": dict(by_ext),
             "duplicates": duplicates,
             "message": f"{len(images)} images (" + ", ".join(f"{n} {e}" for e, n in sorted(by_ext.items())) + ")"}
@@ -91,7 +88,6 @@ def parse_angles(text):
     return angles
 
 
-# ------------------------------------------------------------------------------
 def start_run(input_dir, run_name, angles, overlays=True, plot_dets=True,
               per_image_files=False, max_circuli=500, focus_retry=True, focus_low_threshold=0.1):
     """Start sscd.py in a new run folder as an independent process. Returns the run folder.
@@ -152,7 +148,6 @@ def manual_focus_state(run_dir):
     age = (datetime.now() - datetime.fromisoformat(requested)).total_seconds() if requested else None
     if job.get("status") == "starting" and age is not None and age < STARTING_TIMEOUT_S:
         return {"state": "starting", "error": None}
-    # the process is gone without recording its end
     error = "Applying the corrections stopped unexpectedly (the process crashed or was killed) - see the log."
     info["manual_focus_job"] = {"status": "failed", "error": error}
     write_info(run_dir / "run_info.json", info)
@@ -160,12 +155,9 @@ def manual_focus_state(run_dir):
 
 
 def _spawn(cmd, run_dir, log_mode):
-    # detached from the GUI process: the run continues if the GUI is closed or restarted.
-    # Windows: its own hidden console (CREATE_NO_WINDOW). DETACHED_PROCESS (no console) made
-    # the venv's python.exe launcher and git open a new, visible console window instead.
+    # detached, so runs survive the GUI; CREATE_NO_WINDOW: DETACHED_PROCESS opened console windows
     kwargs = {"start_new_session": True} if os.name != "nt" else {
         "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-    # UTF-8 output: file names like "Florø" would otherwise be garbled (or fail) on Windows
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     console = open(run_dir / "console.log", log_mode, encoding="utf-8")  # noqa: SIM115 - handed to the child
     try:
@@ -180,7 +172,6 @@ def stop_run(run_dir):
     request_stop(run_dir)
 
 
-# ------------------------------------------------------------------------------
 def _tail(path, n=200):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -213,11 +204,6 @@ def split_stage_logs(lines, n=300):
             line = line.replace(f" [{stage}]: ", ": ", 1)
         logs[stage].append(line)
     return {k: "".join(v) for k, v in logs.items()}
-
-
-def stage_logs(path, n=300):
-    """A run's sscd.log split by stage (see split_stage_logs)."""
-    return split_stage_logs(_read_lines(path), n)
 
 
 def _warnings(raw):
@@ -256,8 +242,7 @@ def run_status(run_dir, root):
     run_dir = Path(run_dir)
     info = read_json(run_dir / "run_info.json")
     progress = read_json(run_dir / PROGRESS_FILE)
-    # run_info.json is written first when a run ends, so a finished status there wins
-    # over a progress.json that could not be updated in time
+    # run_info.json is written first when a run ends
     status = (info or {}).get("status")
     if status in FINISHED:
         return status
@@ -297,8 +282,6 @@ def run_state(run_dir, root):
     stop_file = run_dir / STOP_FILE
     stop_requested = stop_file.exists()
 
-    # stop fallback: still running long after the stop request (or after it started, for
-    # a stop requested while it was starting) -> terminate the process
     if stop_requested and status == "running":
         started = (read_json(run_dir / "run_info.json") or {}).get("started")
         try:

@@ -179,19 +179,9 @@ pyrightconfig.json
 
 data/yoloV3_checkpoints/
 data/yoloV3_checkpoints.zip
-data/training_example_data/
-data/training_example_data.zip
-data/transfer_learning/
-data/focus_detection/
-
-docs/comments and ideas.md
-
-
-.Rproj.user
+data/yoloV3_checkpoints.partial/
 
 # SSCD: lock file of the weights download (sscd_libs/fetch.py)
 data/.*.lock
-# R and Claude Code local files
-.Rhistory
-.RData
+# Claude Code local files
 .claude/

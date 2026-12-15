@@ -13,7 +13,6 @@ import zipfile
 
 from sscd_libs.helpers import REPO_DIR, download_url
 
-# assets live in the repository's data/ folder, wherever this is run from
 DATA_DIR = REPO_DIR / "data"
 
 # Trained YOLO checkpoints for both detectors (Hanson et al. 2024).
@@ -23,12 +22,10 @@ WEIGHTS_URL = (
 )
 WEIGHTS_ZIP = DATA_DIR / "yoloV3_checkpoints.zip"
 WEIGHTS_DIR = DATA_DIR / "yoloV3_checkpoints"
-# checkpoint prefix of each detector (TF checkpoint: <prefix>.index, <prefix>.data-*)
 WEIGHTS = {
     "focus": WEIGHTS_DIR / "focus_detector" / "yolov3_train_190.tf",
     "circuli": WEIGHTS_DIR / "circuli_detector" / "yolov3_train_22.tf",
 }
-# files that confirm a successful extraction
 WEIGHTS_SENTINELS = [prefix.with_name(prefix.name + ".index") for prefix in WEIGHTS.values()]
 
 
@@ -50,8 +47,7 @@ def fetch_weights():
     try:
         download_url(WEIGHTS_URL, str(WEIGHTS_ZIP))
         print("Extracting...")
-        # into a separate folder first, moved into place only when complete: an interrupted
-        # extraction must not leave files that look like a complete download
+        # extracted aside, so an interrupted extraction never looks complete
         shutil.rmtree(partial, ignore_errors=True)
         with zipfile.ZipFile(WEIGHTS_ZIP, "r") as zf:
             zf.extractall(partial)

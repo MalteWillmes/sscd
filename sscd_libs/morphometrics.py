@@ -104,10 +104,7 @@ def find_outline(rgb, focus=None):
         return None
     region = cv2.morphologyEx(region, cv2.MORPH_OPEN, _kernel(OPEN_ATTACH))
 
-    # 4. refine the edge: the smoothing above spreads strong features (e.g. the dark
-    #    outermost circuli) past the scale's edge; place the edge with evidence that does not
-    #    spread - the raw gradient (trimmed by the 1 px the Sobel filter reaches) and darkness
-    #    after a 3x3 median - closed to bridge the gaps between circuli
+    # 4. refine the edge with evidence that does not spread past it (raw gradient, median darkness)
     if residual is not None:
         def strong(values):
             ref = values[background]
@@ -129,7 +126,6 @@ def find_outline(rgb, focus=None):
     return (contour.reshape(-1, 2).astype(np.float64) + 0.5) / (fx, fy)
 
 
-# ------------------------------------------------------------------------------
 def feret_diameters(points):
     """(maximum, minimum) Feret diameter of a polygon: its largest and smallest caliper
     width, from the convex hull (rotating calipers for the minimum)."""
@@ -141,7 +137,6 @@ def feret_diameters(points):
     edges = np.roll(hull, -1, axis=0) - hull
     lengths = np.hypot(edges[:, 0], edges[:, 1])
     normals = np.stack([-edges[:, 1], edges[:, 0]], 1) / lengths[:, None]
-    # for each hull edge: the largest distance of the hull from that edge's line
     widths = np.abs(((hull[None, :, :] - hull[:, None, :]) * normals[:, None, :]).sum(-1)).max(1)
     return maximum, float(widths[lengths > 0].min())
 
@@ -183,7 +178,7 @@ def measure(points, image_size, focus=None, angles=()):
                   solidity=round(area / hull_area, 3) if hull_area else None)
     flags = []
     w, h = image_size
-    # the outline is traced at WORK_SIZE, so its points lie up to one work pixel from the border
+    # traced at WORK_SIZE: points lie up to one work pixel from the border
     margin = EDGE_MARGIN + max(w, h) / WORK_SIZE
     if (points[:, 0].min() <= margin or points[:, 1].min() <= margin
             or points[:, 0].max() >= w - margin or points[:, 1].max() >= h - margin):

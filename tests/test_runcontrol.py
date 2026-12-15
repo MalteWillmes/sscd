@@ -93,7 +93,7 @@ def test_a_killed_run_frees_its_slot(tmp_path):
 def test_log_lines_and_warnings_carry_their_stage(tmp_path):
     import logging
 
-    from sscd_libs.jobs import stage_logs
+    from sscd_libs.jobs import split_stage_logs
     from sscd_libs.runcontrol import stage_log_formatter
 
     rc = RunControl(tmp_path)
@@ -119,7 +119,7 @@ def test_log_lines_and_warnings_carry_their_stage(tmp_path):
 
     assert [(w["stage"], w["message"].split(":")[0]) for w in rc.warnings] == [
         (None, "2 duplicate images"), ("focus", "No focus found in 1 scale image(s)")]
-    logs = stage_logs(tmp_path / "sscd.log")
+    logs = split_stage_logs((tmp_path / "sscd.log").read_text(encoding="utf-8").splitlines(True))
     assert "): Starting detection" in logs["focus"] and "[focus]" not in logs["focus"]
     assert "\tTummel 60300" in logs["focus"]             # continuation lines stay with their message
     assert "Summary" in logs["-"] and "duplicate" in logs["-"]
@@ -142,7 +142,6 @@ def test_run_lock_is_exclusive(tmp_path):
     assert first.acquire()
     assert not RunLock(tmp_path, "manual_focus").acquire()
     assert RunLock(tmp_path, "manual_focus").held_elsewhere()
-
 
 
 def test_processes_of_other_computers_are_never_killed(tmp_path):

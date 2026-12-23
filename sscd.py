@@ -443,7 +443,7 @@ def run_pipeline(args, paths, control):
     )
     logger.info("Finished focus detection")
 
-    scale_ids = focus_dets["img_id"].tolist()   # every scale, with or without focus
+    scale_ids = focus_dets["img_id"].unique().tolist()   # every scale, with or without focus
     focus_found = best_focus_box(focus_dets).assign(focus_method="standard")
     found_ids = set(focus_found["img_id"])
     missed = [s for s in scale_ids if s not in found_ids]

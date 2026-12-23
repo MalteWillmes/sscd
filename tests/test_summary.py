@@ -1,6 +1,7 @@
 """results/scales_summary.csv."""
 
 import math
+import shutil
 
 import pandas as pd
 
@@ -43,3 +44,25 @@ def test_circuli_beyond_the_outline_are_marked():
     marked = sscd.mark_beyond_outline(circuli, morph)["beyond_outline"]
     assert marked.tolist()[:2] == [False, True]
     assert pd.isna(marked.iloc[2]) and pd.isna(marked.iloc[3])
+
+
+def test_a_scale_with_two_focus_boxes_is_listed_once(tmp_path, monkeypatch, example_scales):
+    scale = "N Esk NC_2018_186"
+    imgs = tmp_path / "imgs"
+    imgs.mkdir()
+    shutil.copy(example_scales / f"{scale}.tif", imgs)
+    boxes = pd.DataFrame({"img_id": scale, "detection_nr": [1, 2], "class_name": "focus", "score": [0.9, 0.6],
+                          "xmin": [1900, 900], "ymin": [1300, 900], "xmax": [1960, 960], "ymax": [1370, 970],
+                          "img_prop": 0.0004})
+    monkeypatch.setattr(sscd, "detect", lambda **kwargs: boxes)
+    monkeypatch.setattr(sscd, "transects_and_circuli", lambda *args: (
+        [], pd.DataFrame(columns=sscd.CIRCULI_COLUMNS), pd.DataFrame({"score": [0.0]})))
+    paths = sscd.new_run(str(tmp_path / "out"), None, None)
+    args = {"img_dir": str(imgs), "dets_separate_files": False, "plot_dets": False, "focus_retry": True,
+            "overlays": False, "transect_angles": [90]}
+    counts = sscd.run_pipeline(args, paths, sscd.RunControl(paths.root))
+
+    assert counts["scales"] == counts["focus_found"] == 1
+    summary = pd.read_csv(paths.summary_csv)
+    assert summary["scale_id"].tolist() == [scale] and summary.loc[0, "n_focus_boxes"] == 2
+    assert not pd.read_csv(paths.outlines_csv).duplicated(["scale_id", "point_nr"]).any()

@@ -41,7 +41,7 @@ from sscd_libs.jobs import (
     stop_run,
 )
 from sscd_libs.outputs import output_root
-from sscd_libs.review_panel import focus_review_panel
+from sscd_libs.review_panel import focus_review_panel, training_data_panel
 from sscd_libs.settings import input_dir_allowed, load_settings, settings_path
 
 st.set_page_config(
@@ -323,6 +323,7 @@ if run_dir is not None:
     st.divider()
     run_panel(run_dir)
     focus_review_panel(run_dir)
+    training_data_panel(run_dir)
 
 
 @st.fragment(run_every="5s")

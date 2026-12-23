@@ -13,7 +13,8 @@ $SSCD_OUTPUT_ROOT, else the settings file, else C:\\sscd_outputs on Windows /
             results/   circuli.csv, focus.csv, scales_summary.csv, outlines.csv,
                        focus_corrections.csv (manual focus), per_image/
             overlays/  <scale>_overlay.jpg         (--overlays True / overlay_detections.py)
-            annotations/focus/                     manual foci exported as Pascal VOC
+            annotations/focus_annotations.csv      foci checked for training data
+            annotations/focus/                     checked and manual foci exported as Pascal VOC
             work/                                  images of each step (deletable once checked;
                                                    overlays then use the original input images)
                 scales/                            jpeg copies of the input scales
@@ -152,6 +153,10 @@ class RunPaths:
     @property
     def focus_corrections(self):
         return self.results / "focus_corrections.csv"
+
+    @property
+    def focus_annotations(self):
+        return self.root / "annotations" / "focus_annotations.csv"
 
     @property
     def per_image(self):

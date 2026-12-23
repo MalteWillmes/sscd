@@ -68,6 +68,31 @@ def test_focus_review_shows_scales_without_focus(output_root):
     assert next(b for b in at.button if b.label == "Set focus here").disabled   # no click yet
 
 
+def test_foci_can_be_checked_for_training_data(output_root):
+    from sscd_libs.manual_focus import read_annotations
+    from sscd_libs.outputs import RunPaths
+    from test_manual_focus import _fake_run
+
+    run = output_root / "runs" / "2026-10-07_1000_check"
+    run.parent.mkdir(parents=True)
+    _fake_run(run.parent).root.rename(run)
+    at = AppTest.from_file(str(REPO_DIR / "sscd_app.py"), default_timeout=60)
+    at.query_params["run"] = run.name
+    at.run()
+    at.toggle(key=f"fa_on:{run.name}").set_value(True).run()
+    assert not at.exception
+    at.button(key=f"fa_save:{run.name}:A:False").click().run()
+    assert not at.exception
+    saved = read_annotations(RunPaths(run)).iloc[0]
+    assert (saved.scale_id, saved.source, saved.xmin, saved.ymax) == ("A", "confirmed", 100, 160)
+    assert at.selectbox(key=f"fa_scale:{run.name}").value == "B"        # on to the next scale
+
+    at.selectbox(key=f"fa_scale:{run.name}").set_value("A").run()
+    at.checkbox(key=f"fa_blind:{run.name}").set_value(True).run()
+    at.selectbox(key=f"fa_scale:{run.name}").set_value("C").run()
+    assert at.button(key=f"fa_save:{run.name}:C:True").disabled         # nothing suggested
+
+
 def test_run_that_is_still_starting_shows_without_errors(output_root):
     # just after "Start run" the run folder exists, but sscd.py has not written run_info.json yet
     run = output_root / "runs" / "2026-10-07_1402_starting"

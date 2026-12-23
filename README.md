@@ -72,7 +72,7 @@ or by default `C:\sscd_outputs` (`~/sscd_outputs` on Linux/macOS, or if `C:\` is
  │    │    ├── focus_corrections.csv  foci set by hand (see Manual focus)
  │    │    └── per_image/         one txt per image (--dets_separate_files True)
  │    ├── overlays/              <scale>_overlay.jpg: outline and circuli drawn on the scale
- │    ├── annotations/focus/     manual foci exported as training data (Pascal VOC)
+ │    ├── annotations/           foci checked for training data, and their export (Pascal VOC)
  │    └── work/                  images of each step - can be deleted once checked (keep
  │                               scales/ and transects/ to evaluate the detectors)
  │         ├── scales/           jpeg copies of the input scales
@@ -179,11 +179,17 @@ changes. If applying fails, the results are unchanged and it can be applied agai
 - The focus box of a manual focus - which sets the transect width (half its shorter side) - has
   the median size of the foci detected in the same run.
 - The clicks are kept in `results/focus_corrections.csv`; `run_info.json` records each apply.
-- *Export as training data* writes the manual foci as Pascal VOC annotations to
-  `annotations/focus/` (`images/`, `xml/` and a `manifest.csv`; an earlier export is replaced) -
-  training data for the focus detector, and ground truth for evaluating another run or a
-  retrained detector on these scales with `eval_detector.py`. Optionally with the detector's own
-  foci, marked as unverified in the manifest.
+
+**Training data** (below the focus review) prepares annotations for a focus detector, without
+changing the run's results. With *Check foci* on, go through all scales of the run: confirm the
+focus SSCD found, click to correct or set it, adjust the box size, or mark the scale as not
+usable. *Hide the focus SSCD found* gives unbiased annotations for a test set. The checks are
+kept in `annotations/focus_annotations.csv`.
+
+*Export as training data* writes the checked and manual foci as Pascal VOC annotations to
+`annotations/focus/` (`images/`, `xml/` and a `manifest.csv`; an earlier export is replaced):
+training data, or ground truth for `eval_detector.py`. Unchecked detected foci can be included,
+marked as unverified in the manifest.
 
 From the command line, e.g. with a corrections file written by hand: save it as
 `results/focus_corrections.csv` in the run folder - a CSV with the columns `scale_id`, `decision`

@@ -87,6 +87,25 @@ def test_export_writes_voc_annotations_sscd_can_read(tmp_path):
     assert n == 2 and manifest.set_index("scale_id").loc["A", "source"] == "detected (unverified)"
 
 
+def test_checked_foci_are_exported_and_leave_the_results_unchanged(tmp_path):
+    paths = _fake_run(tmp_path)
+    before = {p: p.read_bytes() for p in paths.results.glob("*.csv")}
+    assert [(q["scale_id"], q["found"]) for q in mf.annotation_queue(paths)] == [
+        ("A", (100, 100, 150, 160)), ("B", None), ("C", None)]
+    mf.save_annotation(paths, "A", (100, 100, 150, 160), "confirmed")
+    mf.save_annotation(paths, "A", (110, 100, 160, 160), "adjusted")     # changed: replaces the first
+    mf.save_annotation(paths, "B", (10.4, 20, 60, 80), "manual")
+    mf.save_annotation(paths, "C", None, note="no scale")
+    checked = {q["scale_id"]: q["checked"] for q in mf.annotation_queue(paths)}
+    assert checked["A"]["box"] == (110, 100, 160, 160) and checked["B"]["box"] == (10, 20, 60, 80)
+    assert checked["C"] == {"decision": "no_focus", "box": None, "note": "no scale"}
+    assert {p: p.read_bytes() for p in paths.results.glob("*.csv")} == before
+
+    out, n = mf.export_annotations(paths, input_dir=None, include_detected=True)
+    manifest = pd.read_csv(out / "manifest.csv").set_index("scale_id")
+    assert n == 2 and manifest.loc["A", "source"] == "checked (adjusted)" and manifest.loc["A", "xmin"] == 110
+
+
 def test_no_usable_focus_is_recorded_without_detection(tmp_path):
     import manual_focus
     from sscd_libs.runcontrol import RunControl

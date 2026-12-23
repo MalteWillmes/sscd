@@ -13,7 +13,13 @@ results, flagged as focus_method = manual.
 The focus box of a manual focus - which sets the transect width (half its shorter
 side) - has the median size of the boxes the detector found in the same run.
 
-The corrections can also be exported as Pascal VOC annotations (training data for
+For training data, every focus of a run can be checked (confirmed, adjusted or set),
+which never changes the run's results:
+
+    annotations/focus_annotations.csv   one row per checked scale:
+        scale_id, decision (focus | no_focus), xmin, ymin, xmax, ymax, source, note, decided
+
+Checked and manual foci can be exported as Pascal VOC annotations (training data for
 the focus detector, and ground truth for eval_detector.py).
 """
 
@@ -33,6 +39,8 @@ from sscd_libs.runcontrol import read_json
 
 COLUMNS = ["scale_id", "decision", "x_px", "y_px", "note", "decided", "applied"]
 DECISIONS = ("focus", "no_focus")
+BOX = ["xmin", "ymin", "xmax", "ymax"]
+ANNOTATION_COLUMNS = ["scale_id", "decision", *BOX, "source", "note", "decided"]
 MANUAL = "manual"
 # focus box side / image width if the run detected no focus (example scales: ~50 px / 3840)
 FALLBACK_BOX_FRACTION = 0.014
@@ -160,6 +168,44 @@ def manual_focus_rows(decisions, box_size):
     return pd.DataFrame(rows)
 
 
+def read_annotations(paths):
+    """The run's foci checked for training data (empty table if there are none yet)."""
+    if not paths.focus_annotations.exists():
+        return pd.DataFrame(columns=ANNOTATION_COLUMNS)
+    df = pd.read_csv(paths.focus_annotations, dtype={"scale_id": str, "decision": str, "source": str,
+                                                      "note": str, "decided": str})
+    return df.reindex(columns=ANNOTATION_COLUMNS)
+
+
+def save_annotation(paths, scale_id, box=None, source="", note=""):
+    """Record (or change) the checked focus box of a scale; box None: no usable focus."""
+    if box is not None and not (box[0] < box[2] and box[1] < box[3]):
+        raise ValueError("the focus box is empty")
+    row = {"scale_id": scale_id, "decision": "no_focus" if box is None else "focus",
+           **dict(zip(BOX, [None] * 4 if box is None else (int(round(v)) for v in box), strict=True)),
+           "source": source, "note": note or "", "decided": _now()}
+    df = read_annotations(paths)
+    df = pd.concat([df[df["scale_id"] != scale_id], pd.DataFrame([row])], ignore_index=True)
+    paths.focus_annotations.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(paths.focus_annotations, df.to_csv(index=False))
+
+
+def annotation_queue(paths):
+    """All scales of the run, each with the focus box in the results (`found`, None if there is
+    none) and its checked annotation (`checked`: None, or decision, box and note)."""
+    if not paths.summary_csv.exists():
+        return []
+    ids = pd.read_csv(paths.summary_csv, dtype={"scale_id": str})["scale_id"]
+    found = {}
+    if paths.focus_csv.exists():
+        focus = pd.read_csv(paths.focus_csv, dtype={"scale_id": str}).dropna(subset=["xmin"])
+        found = {r["scale_id"]: tuple(int(r[k]) for k in BOX) for r in focus.to_dict("records")}
+    checked = {r["scale_id"]: {"decision": r["decision"], "note": "" if pd.isna(r["note"]) else r["note"],
+                               "box": tuple(int(r[k]) for k in BOX) if r["decision"] == "focus" else None}
+               for r in read_annotations(paths).to_dict("records")}
+    return [{"scale_id": s, "found": found.get(s), "checked": checked.get(s)} for s in ids]
+
+
 def scale_jpg(paths, input_dir, scale_id):
     """The run's 8-bit jpeg copy of a scale (work/scales), recreated from the original
     input image if work/ was deleted."""
@@ -197,10 +243,11 @@ def _voc_xml(filename, size, box, label="focus"):
 
 def export_annotations(paths, input_dir, include_detected=False):
     """
-    Write the run's manual foci as Pascal VOC annotations, with the scale images, to
-    <run>/annotations/focus/{images,xml}/ plus a manifest.csv. With include_detected,
-    the foci found by the detector are added too, marked 'detected (unverified)' in the
-    manifest - check them before training on them. An earlier export is replaced.
+    Write the run's checked and manual foci as Pascal VOC annotations, with the scale
+    images, to <run>/annotations/focus/{images,xml}/ plus a manifest.csv. A checked focus
+    replaces a manual one; scales checked as having no usable focus are left out. With
+    include_detected, the foci found by the detector but not checked are added too, marked
+    'detected (unverified)' in the manifest. An earlier export is replaced.
 
     Returns (export folder, number of annotations).
     """
@@ -215,9 +262,16 @@ def export_annotations(paths, input_dir, include_detected=False):
              if paths.focus_csv.exists() else pd.DataFrame(columns=["scale_id", "focus_method"]))
     rows = manual_focus_rows(decisions, focus_box_size(paths))
     rows = rows.assign(source="manual")
+    checked = read_annotations(paths)
+    if len(checked):
+        if len(rows):
+            rows = rows[~rows["scale_id"].isin(checked["scale_id"])]
+        rows = pd.concat([rows, checked[checked["decision"] == "focus"]
+                          .assign(source=lambda d: "checked (" + d["source"] + ")")], ignore_index=True)
     if include_detected:
         detected = focus[(focus.get("focus_method") != MANUAL) & focus["xmin"].notna()]
-        detected = detected[~detected["scale_id"].isin(rows["scale_id"] if len(rows) else [])]
+        done = set(checked["scale_id"]) | set(rows["scale_id"] if len(rows) else [])
+        detected = detected[~detected["scale_id"].isin(done)]
         rows = pd.concat([rows, detected.assign(source="detected (unverified)")], ignore_index=True)
 
     manifest = []
